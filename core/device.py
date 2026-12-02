@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from itertools import combinations
 from typing import Any, Iterable, Mapping
 
 import numpy as np
@@ -100,7 +101,7 @@ class Device(ABC):
     #   EMT         getStateAndOutputEquationsSym  dx/dtau = f(x, u), output g(x, u)
     #   power flow  getPowerFlowEquations          static algebraic model
     #   init        getFInit                       the f rows of every state except theta
-    #   RMS         getRMSEquationsSym             f with dx_f = 0: dx_s = f_rms, 0 = g_rms
+    #   RMS         getRMSEquationsSym             f with dx_f = 0: dx_s = f_rms, x_f = x_rms(x_s, v)
 
     @abstractmethod
     def getStateAndOutputEquationsSym(self) -> tuple[Any, Any]:
@@ -140,17 +141,83 @@ class Device(ABC):
         return sp.Matrix([self.f[i] for i in range(self.n) if i not in self.thetaIndices])
 
     # ------------------------------------------------------------------ RMS
-    def getRMSEquationsSym(self) -> tuple[list[sp.Expr], list[sp.Expr]]:
-        """RMS model: the EMT model with ``dx_f = 0``, a DAE in the DQ frame.
+    def getRMSEquationsSym(self) -> tuple[list[sp.Expr], dict[sp.Symbol, sp.Expr], list[sp.Expr], list[sp.Expr]]:
+        """RMS model: the EMT model with ``dx_f = 0``, in the DQ frame, for a known port voltage.
 
-        Returns ``(f_rms, g_rms)``, both in state order:
+        slow states:      dx_s/dτ = f_rms(x_s, x_f, v, u_ref)        integrated
+        fast, explicit:   x_e     = x_rms(x_s, x_i, v, u_ref)        direct formula
+        fast, implicit:   0       = g_rms(x_s, x_i, v, u_ref)        Newton (usually empty)
+        port output:      i       = y_rms(x_s, x_f, v, u_ref)        direct formula
 
-        * ``dx_s/dtau = f_rms`` for the slow states (``thetaIndices`` and
-          ``rmsDynamicIndices``). ``theta`` is measured relative to the DQ frame
-          rotating at 1 pu, so its row is ``f_theta - 1``.
-        * ``0 = g_rms`` for the fast states (every other state).
+        - x_f = (x_e, x_i) are the fast states, explicit and implicit.
+        - v is the bus voltage.
+        - τ = ωbase·t.
+        Returns ``(f_rms, x_rms, g_rms, y_rms)``:
+
+        * ``f_rms``: ``dx_s/dtau`` of the slow states (``thetaIndices`` and
+          ``rmsDynamicIndices``) in state order; ``f_theta - 1`` for ``theta``.
+        * ``x_rms``: formulas of the fast states, in order (each may use the ones before it).
+          A voltage port also has its current ``u`` here, as a function of its voltage ``y``.
+        * ``g_rms``: rows ``0 = g_rms`` that cannot be solved explicitly, one per fast state
+          missing from ``x_rms``; empty if the device is fully explicit.
+        * ``y_rms``: the current of the port, or its voltage if that does not depend on the
+          current (ideal source).
         """
-        slow = set(self.thetaIndices) | set(self.rmsDynamicIndices)
-        f_rms = [self.f[i] - (1 if i in self.thetaIndices else 0) for i in range(self.n) if i in slow]
-        g_rms = [self.f[i] for i in range(self.n) if i not in slow]
-        return f_rms, g_rms
+        slow = sorted(set(self.thetaIndices) | set(self.rmsDynamicIndices))
+        fast = [i for i in range(self.n) if i not in slow]
+        output = sp.Matrix(self.g)
+        current, voltage = set(self.u), self.type == "Voltage"
+
+        # Unknowns and rows. An ideal source fixes its voltage without using its current;
+        # any other voltage port adds its current u as an unknown and 0 = g - v as rows.
+        rows = [self.f[i] for i in fast]
+        unknowns = [self.x[i] for i in fast]
+        source = voltage and not any(row.free_symbols & current for row in [*rows, *output])
+        if voltage and not source:
+            rows += [output[k] - self.y[k] for k in range(2)]
+            unknowns += list(self.u)
+
+        x_rms: dict[sp.Symbol, sp.Expr] = {}
+        g_rms: list[sp.Expr] = []
+        size = 1
+        while size <= len(unknowns):
+            solved = nonlinear = None
+            for block in combinations(range(len(rows)), size):
+                equations = sp.Matrix([rows[k] for k in block])
+                involved = [symbol for symbol in unknowns if symbol in equations.free_symbols]
+                if len(involved) != size:
+                    continue
+                matrix = equations.jacobian(involved)
+                if matrix.free_symbols & set(involved) or matrix.has(sp.Derivative):
+                    nonlinear = nonlinear or (block, involved)
+                    continue
+                # Cramer's rule with placeholder entries: no division by a pivot that may be 0.
+                entries = sp.Matrix(size, size, lambda r, c: sp.Dummy() if matrix[r, c] != 0 else 0)
+                values = {entries[r, c]: matrix[r, c] for r in range(size) for c in range(size)
+                          if matrix[r, c] != 0}
+                determinant = entries.det(method="berkowitz").xreplace(values)
+                if size <= 2:
+                    determinant = sp.trigsimp(sp.expand(determinant))
+                if determinant == 0:
+                    continue
+                constant = equations.xreplace({symbol: sp.S.Zero for symbol in involved})
+                result = -entries.adjugate(method="berkowitz").xreplace(values) * constant / determinant
+                solved = block, list(zip(involved, result))
+                break
+            if solved is not None:
+                x_rms.update(solved[1])
+                block, found = solved[0], {symbol for symbol, _ in solved[1]}
+            elif nonlinear is not None:
+                # The smallest nonlinear block stays implicit; the other rows go on from it.
+                block, found = nonlinear[0], set(nonlinear[1])
+                g_rms += [rows[k] for k in block]
+            else:
+                size += 1
+                continue
+            rows = [row for k, row in enumerate(rows) if k not in block]
+            unknowns = [symbol for symbol in unknowns if symbol not in found]
+            size = 1
+
+        f_rms = [self.f[i] - (1 if i in self.thetaIndices else 0) for i in slow]
+        y_rms = list(self.u) if voltage and not source else list(output)
+        return f_rms, x_rms, g_rms + rows, y_rms

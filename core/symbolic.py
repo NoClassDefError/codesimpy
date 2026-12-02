@@ -7,15 +7,101 @@ seconds. Here the model is first reduced with CSE into intermediates ``w_k``,
 and the chain rule is applied through them (forward mode). This gives the same
 Jacobian, typically 50-100x faster and many times smaller, written in terms of
 the intermediates.
+
+The module also provides the limiter operations of the device models (``realAbs``,
+``realMax``, ``realMin``, ``pos``, ``saturate``). They are built on :class:`RealAbs`,
+which, unlike ``sp.Abs``, does not try to simplify a symbolic argument: when a grid
+substitutes large port expressions into a model, ``sp.Abs`` re-runs sign and
+assumption queries on every rebuilt node, which dominated model construction
+(e.g. CIGRE14DER: model load 28 s -> 10 s with ``RealAbs``).
 """
 
 from __future__ import annotations
 
+from functools import reduce
 from typing import Any, Iterable, Sequence
 
 import sympy as sp
 
 Replacements = list[tuple[sp.Symbol, sp.Expr]]
+
+
+# ---------------------------------------------------------------- limiters
+class RealSign(sp.Function):
+    """``sign(x)`` of a real argument; evaluates numbers only.
+
+    The derivative of :class:`RealAbs`. Its own derivative is taken as zero
+    (as for ``sp.sign`` away from 0), and it compiles to ``numpy.sign``.
+    """
+
+    is_real = True
+
+    @classmethod
+    def eval(cls, arg):
+        if arg.is_Number:
+            return sp.sign(arg)
+        return None
+
+    def fdiff(self, argindex=1):
+        return sp.S.Zero
+
+    def _numpycode(self, printer):
+        return f"{printer._module_format('numpy.sign')}({printer._print(self.args[0])})"
+
+    _lambdacode = _numpycode
+
+
+class RealAbs(sp.Function):
+    """``|x|`` of a real argument; evaluates numbers only.
+
+    Numerically identical to ``sp.Abs`` for real arguments, with derivative
+    :class:`RealSign`, compiled to ``numpy.abs``. Substitution and rebuilding stay
+    cheap because a symbolic argument is left as it is.
+    """
+
+    is_real = True
+    is_nonnegative = True
+
+    @classmethod
+    def eval(cls, arg):
+        if arg.is_Number:
+            return abs(arg)
+        if isinstance(arg, RealAbs):
+            return arg
+        return None
+
+    def fdiff(self, argindex=1):
+        return RealSign(self.args[0])
+
+    def _numpycode(self, printer):
+        return f"{printer._module_format('numpy.abs')}({printer._print(self.args[0])})"
+
+    _lambdacode = _numpycode
+
+
+def realAbs(x: Any) -> sp.Expr:
+    """``|x|`` (see :class:`RealAbs`)."""
+    return RealAbs(sp.sympify(x))
+
+
+def pos(x: Any) -> sp.Expr:
+    """Positive part ``max(x, 0) = (x + |x|) / 2``."""
+    return (x + realAbs(x)) / 2
+
+
+def realMax(first: Any, *others: Any) -> sp.Expr:
+    """Maximum of real arguments, ``max(a, b) = (a + b + |a - b|) / 2`` pairwise."""
+    return reduce(lambda a, b: (a + b + realAbs(a - b)) / 2, others, first)
+
+
+def realMin(first: Any, *others: Any) -> sp.Expr:
+    """Minimum of real arguments, ``min(a, b) = (a + b - |a - b|) / 2`` pairwise."""
+    return reduce(lambda a, b: (a + b - realAbs(a - b)) / 2, others, first)
+
+
+def saturate(x: Any, lower: Any, upper: Any) -> sp.Expr:
+    """``x`` clipped to ``[lower, upper]`` (requires ``lower <= upper``)."""
+    return lower + pos(x - lower) - pos(x - upper)
 
 
 def cseJacobian(

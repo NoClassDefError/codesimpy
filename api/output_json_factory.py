@@ -674,7 +674,8 @@ class OutputJsonFactory:
         for deviceName, deviceSignals in values.get("devices", {}).items():  # Device.calculateSignals
             owner = re.sub(r"[^a-zA-Z0-9_-]", "-", deviceName).lower()
             for name, series in deviceSignals.items():
-                signals.append(self.makeSignal(owner, "component", str(name), "", time, series))
+                shortName = {"activePower": "P", "reactivePower": "Q"}.get(name, name)
+                signals.append(self.makeSignal(owner, "component", f"{shortName}-{deviceName.split('-', 1)[-1]}", "", time, series))
         if "state" in simulation:
             state = np.asarray(simulation["state"])
             stateNames = list(map(str, simulation.get("stateNames", self.system.stateNames)))
@@ -708,7 +709,7 @@ class OutputJsonFactory:
         return {
             "id": re.sub(r"[^a-zA-Z0-9_-]", "-", f"{ownerId}-{label}").lower(),
             "componentId": ownerId, "ownerId": ownerId, "ownerKind": ownerKind,
-            "category": category, "label": label, "unit": unit,
+            "category": category, "label": re.sub(r"^theta", "θ", label), "unit": unit,
             "time": np.asarray(time, dtype=float).reshape(-1).tolist(),
             "values": np.real(np.asarray(values)).reshape(-1).astype(float).tolist(),
         }

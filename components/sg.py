@@ -9,6 +9,7 @@ import numpy as np
 import sympy as sp
 
 from ..core import Device
+from ..core.symbolic import realAbs
 
 # Kundur Example 4.1: 555 MVA, 0.9 pf, 60 Hz turbine generator, per unit on the
 # machine base, time constants in seconds, classical definitions. The model has a
@@ -173,7 +174,7 @@ class SG(Device):
         id = activeCurrent * sp.cos(delta) + reactiveCurrent * sp.sin(delta)
         iq = activeCurrent * sp.sin(delta) - reactiveCurrent * sp.cos(delta)
         psiD = (vq + Rs * iq) / w
-        fieldCurrent = sp.Abs((psiD + Xd * id) / p["Xad"])
+        fieldCurrent = realAbs((psiD + Xd * id) / p["Xad"])
         return [
             P - Pref - (p["D"] + p["Kg"]) * (wref - p["w0"]),
             p["Xad"] * fieldCurrent - p["Vf0"] - p["Ka"] * (Vdref - V - p["Kq"] * Q),
@@ -201,11 +202,3 @@ class SG(Device):
         psiKq = -p["Xaq"] * iq
         regulatorState = p["Xad"] * fieldCurrent - p["Vf0"]
         return [psiD, psiKd, psiFd, psiQ, psiKq, regulatorState, theta - delta, w]
-
-    def convertToAnotherBase(self, Vbnew, Sbnew):
-        kZ = (Vbnew**2 / Sbnew) / (self.Vb**2 / self.Sb)
-        for name in ("Rs", "Rfd", "R1d", "R1q", "Rsnub", "Xl", "Xad", "Xaq", "Xf1d", "Xfd", "X1d", "X1q"):
-            self.p[name]["num"] *= kZ
-        self._refreshInverseInductances()
-        self.Vb, self.Sb = Vbnew, Sbnew
-        self.Ib = Sbnew / (np.sqrt(3 / 2) * Vbnew)

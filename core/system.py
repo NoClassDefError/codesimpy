@@ -50,6 +50,8 @@ class System(ABC):
             "rtol": 1e-6,
             "atol": 1e-9,
         }
+        # Settings of simulateRMS (netlists: .options rmsmethod= rmsreltol= rmsabstol= rmsmaxstep=).
+        self.rmsSolverSettings = {"method": "RK45", "max_step": 1e-2, "rtol": 1e-7, "atol": 1e-9}
         self.parameters: dict[str, Any] = {}
         self.parameterNames: list[str] = []
         self.eventStartTime_s: float | None = None  # None disables event detection.
@@ -405,53 +407,83 @@ class System(ABC):
     # ------------------------------------------------------------------ RMS
     _RMS_ALGEBRAIC_TOLERANCE = 1e-10
 
-    def _solveRMSAlgebraic(self, rms, state, reference, guesses) -> tuple[np.ndarray, float]:
-        """Solve ``F_a(x_a, x_d) = 0`` for the algebraic states (Newton, then least squares)."""
-        a = rms["algebraicIndices"]
-        candidate = np.asarray(state, dtype=float).copy()
+    def _solveRMSAlgebraic(self, rms, xs, reference, guesses) -> tuple[np.ndarray, Any]:
+        """Newton solution ``z`` of the bus voltages and implicit states, ``0 = [v - Z y_rms, g_rms]``.
 
-        def residual(xa):
-            candidate[a] = xa
-            return rms["F"](candidate, reference)[a]
+        ``xs``, ``reference`` and each guess are 1-D, or 2-D with one row per sample (then only
+        the first guess is used). Returns ``z`` and the residual norm (per sample).
+        """
+        Z, tear = rms["Z"], rms["Z"].shape[0]
+        outputs = Z.shape[1]
+        batch = np.ndim(xs) == 2
+        arguments = list(np.hstack([xs, reference]).T) if batch else [*np.asarray(xs).tolist(), *np.asarray(reference).tolist()]
 
-        def jacobian(xa):
-            candidate[a] = xa
-            return rms["A"](candidate, reference)[np.ix_(a, a)]
+        def residual(z):
+            values = rms["Y"](*(z.T if batch else z.tolist()), *arguments)
+            if batch:
+                values = np.column_stack([np.broadcast_to(value, len(z)) for value in values])
+                return np.hstack([z[:, :tear] - values[:, :outputs] @ Z.T, values[:, outputs:]])
+            values = np.array(values, dtype=float)
+            values[outputs - tear:outputs] = z[:tear] - Z @ values[:outputs]
+            return values[outputs - tear:]
+
+        def jacobian(z):
+            values = rms["dY"](*(z.T if batch else z.tolist()), *arguments)
+            size = z.shape[-1]
+            if batch:
+                values = np.column_stack([np.broadcast_to(value, len(z)) for value in values])
+            values = np.asarray(values, dtype=float).reshape(*z.shape[:-1], -1, size)
+            matrix = np.empty((*z.shape[:-1], size, size))
+            matrix[..., :tear, :] = np.eye(tear, size) - Z @ values[..., :outputs, :]
+            matrix[..., tear:, :] = values[..., outputs:, :]
+            return matrix
 
         best, bestNorm = None, np.inf
-        for guess in guesses:
-            xa = np.asarray(guess, dtype=float).copy()
-            try:
-                value = residual(xa)
-                norm = np.linalg.norm(value, np.inf)
+        with np.errstate(all="ignore"):
+            for guess in guesses[:1] if batch else guesses:
+                z = np.array(guess, dtype=float)
+                if not z.shape[-1]:
+                    return z, np.zeros(len(z)) if batch else 0.0
+                value = residual(z)
+                norm = np.abs(value).max(axis=-1)
                 for _ in range(40):
-                    if norm <= self._RMS_ALGEBRAIC_TOLERANCE:
+                    active = norm > self._RMS_ALGEBRAIC_TOLERANCE
+                    if not np.any(active):
                         break
-                    step = np.linalg.solve(jacobian(xa), value)
+                    try:
+                        step = np.linalg.solve(jacobian(z), value[..., None])[..., 0]
+                    except np.linalg.LinAlgError:
+                        break
+                    if batch:  # full steps; samples that do not converge are left to the caller
+                        z = np.where(active[:, None], z - step, z)
+                        value = residual(z)
+                        norm = np.abs(value).max(axis=-1)
+                        continue
                     scale = 1.0
                     while scale > 1e-4:  # backtracking line search
-                        trial = xa - scale * step
+                        trial = z - scale * step
                         trialValue = residual(trial)
-                        trialNorm = np.linalg.norm(trialValue, np.inf)
+                        trialNorm = np.abs(trialValue).max()
                         if np.isfinite(trialNorm) and trialNorm < (1 - 1e-4 * scale) * norm:
                             break
                         scale /= 2
                     else:
                         break
-                    xa, value, norm = trial, trialValue, trialNorm
-            except (np.linalg.LinAlgError, FloatingPointError, ValueError):
-                norm = np.inf
-            if norm <= self._RMS_ALGEBRAIC_TOLERANCE:
-                return xa, float(norm)
-            if norm < bestNorm:
-                best, bestNorm = xa, norm
-        for guess in ([best] if best is not None else []) + list(guesses):
-            solution = least_squares(residual, guess, jac=jacobian, xtol=1e-14, ftol=1e-14, gtol=1e-14)
-            norm = float(np.linalg.norm(solution.fun, np.inf))
-            if norm < bestNorm:
-                best, bestNorm = solution.x, norm
-            if norm <= 1e3 * self._RMS_ALGEBRAIC_TOLERANCE:
-                break
+                    z, value, norm = trial, trialValue, trialNorm
+                if batch or norm <= self._RMS_ALGEBRAIC_TOLERANCE:
+                    return z, norm if batch else float(norm)
+                if norm < bestNorm:
+                    best, bestNorm = z, norm
+            for guess in ([best] if best is not None else []) + list(guesses):
+                try:
+                    solution = least_squares(residual, guess, jac=jacobian, xtol=1e-14, ftol=1e-14, gtol=1e-14)
+                except (ValueError, np.linalg.LinAlgError):  # nonfinite residual or Jacobian
+                    continue
+                norm = float(np.linalg.norm(solution.fun, np.inf))
+                if norm < bestNorm:
+                    best, bestNorm = solution.x, norm
+                if norm <= 1e3 * self._RMS_ALGEBRAIC_TOLERANCE:
+                    break
         return best, float(bestNorm)
 
     def simulateRMS(
@@ -463,8 +495,10 @@ class System(ABC):
         """Simulate the RMS (phasor) model in the global DQ frame rotating at 1 pu.
 
         Differential states (each device's ``thetaIndices`` and
-        ``rmsDynamicIndices``) are integrated; all other states are solved
-        from ``0 = F_a`` at every step (index-1 DAE by elimination). The
+        ``rmsDynamicIndices``) are integrated. At every evaluation Newton solves
+        the bus voltages (and the few implicit fast states) from the current
+        balance, the other states follow from formulas (``RLGrid.rms``), so
+        ``0 = F_a`` holds. Solver settings: ``rmsSolverSettings``, then ``SolverSettings``. The
         initial state is the EMT operating point: at ``t = 0`` the DQ and
         alpha-beta frames coincide. States are DQ-frame quantities, and frame
         angles are measured relative to the DQ frame; magnitudes, powers and
@@ -484,30 +518,61 @@ class System(ABC):
         d, a = rms["differentialIndices"], rms["algebraicIndices"]
         wBase = 2 * np.pi * self.base["frequency_Hz"]
         x0 = np.asarray(InitialState, dtype=float).reshape(-1).copy()
-        x0[a], norm0 = self._solveRMSAlgebraic(
-            rms, x0, self.getReference(time_s[0], references), [x0[a]])
+        branches = self.rlGrid.branchStateCount
+        fastDevices = a[a >= branches]
+        implicit = rms["Z"].shape[0]  # z: tear-bus voltages, then implicit states
+        outputs = rms["Z"].shape[1]
+        # Initial guess from the EMT outputs [ib, vn, deviceCurrent, v_floating, ...].
+        emt = self.rlGrid.g_core(x0, self.getReference(time_s[0], references))
+        offsets = [2 * self.rlGrid.b + 2 * node + (2 * self.rlGrid.n if node >= self.rlGrid.n else 0)
+                   for node in rms["tear"]]
+        z = np.array([emt[offset + k] for offset in offsets for k in range(2)]
+                     + [x0[index] if index >= 0 else 0.0 for index in rms["implicit"]])
+        z, norm0 = self._solveRMSAlgebraic(rms, x0[d], self.getReference(time_s[0], references), [z])
         if norm0 > ResidualTolerance:
             raise RuntimeError(f"RMS initialization failed: residual {norm0:.3e}")
-        initialAlgebraic = x0[a].copy()
-        last = {"xa": x0[a].copy()}
+        initialAlgebraic = z.copy()
+        failure = {"message": ""}
+        intervalStart = time_s[0]
+        last = {"z": z.copy(), "xd": x0[d].copy(), "reference": np.asarray(self.getReference(time_s[0], references), dtype=float)}
 
-        def fullState(t, xd):
-            reference = self.getReference(t, references)
-            state = x0.copy(); state[d] = xd
-            xa, norm = self._solveRMSAlgebraic(
-                rms, state, reference, [last["xa"], initialAlgebraic])
+        def solveAlgebraic(t, xd, reference):
+            z, norm = self._solveRMSAlgebraic(rms, xd, reference, [last["z"], initialAlgebraic])
             if norm > ResidualTolerance:
-                raise RuntimeError(f"RMS algebraic solve failed at t = {t:.6g} s (residual {norm:.3e})")
-            state[a] = xa; last["xa"] = xa
-            return state, reference
+                # Continuation from the last solution, with shorter and shorter moves.
+                position, move, z = 0.0, 0.5, last["z"]
+                while position < 1 and move > 1e-3:
+                    target = min(1.0, position + move)
+                    trial, norm = self._solveRMSAlgebraic(
+                        rms, last["xd"] + target * (xd - last["xd"]),
+                        last["reference"] + target * (reference - last["reference"]), [z])
+                    if norm > ResidualTolerance:
+                        move /= 2
+                    else:
+                        position, z = target, trial
+                if position < 1:
+                    raise RuntimeError(f"RMS algebraic solve failed at t = {t:.6g} s (residual {norm:.3e})")
+            last.update(z=z, xd=np.array(xd), reference=reference)
+            return z
 
         def derivative(t, xd):
             if self.stopRequest.is_set():
                 raise InterruptedError
-            state, reference = fullState(t, xd)
-            return wBase * rms["F"](state, reference)[d]
+            reference = np.asarray(self.getReference(t, references), dtype=float)
+            try:
+                z = solveAlgebraic(t, xd, reference)
+            except RuntimeError as error:
+                # A trial point of a too long step may have no solution: reject the step
+                # (LSODA cannot, and the first point of an interval must have one).
+                if settings["method"] == "LSODA" or t == intervalStart:
+                    raise
+                failure["message"] = str(error)
+                return np.full(d.size, np.nan)
+            inputs = [*xd.tolist(), *reference.tolist()]
+            linear = rms["N"][branches:] @ np.array(rms["Y"](*z.tolist(), *inputs)[:outputs], dtype=float)
+            return wBase * np.array(rms["X"](*linear.tolist(), *z[implicit:].tolist(), *inputs)[:d.size], dtype=float)
 
-        settings = {"method": "RK45", "max_step": 1e-3, "rtol": 1e-7, "atol": 1e-9}
+        settings = dict(self.rmsSolverSettings)
         settings.update(SolverSettings or {})
         breakpoints = np.unique(np.asarray(Breakpoints_s, dtype=float).reshape(-1))
         boundaries = np.r_[time_s[0], breakpoints[(breakpoints > time_s[0]) & (breakpoints < time_s[-1])], time_s[-1]]
@@ -535,21 +600,49 @@ class System(ABC):
         thetaInDifferential = np.flatnonzero(np.isin(d, theta))
         for start, stop in zip(boundaries[:-1], boundaries[1:]):
             xd[thetaInDifferential] = (xd[thetaInDifferential] + np.pi) % (2 * np.pi) - np.pi
+            intervalStart = start
+            failure["message"] = ""
             try:
                 solution = solve_ivp(derivative, (start, stop), xd, dense_output=True, **settings)
             except InterruptedError:  # stopRequest: keep the samples finished so far
                 time_s, state, residualNorm = time_s[:nextOutput], state[:nextOutput], residualNorm[:nextOutput]
                 break
             if not solution.success:
-                raise RuntimeError(f"RMS integration failed at {solution.t[-1]:.9g} s: {solution.message}")
+                raise RuntimeError(f"RMS integration failed at {solution.t[-1]:.9g} s: "
+                                   f"{solution.message} {failure['message']}")
             xd = solution.y[:, -1].copy()
             inside = np.flatnonzero((time_s >= start) & (time_s <= stop))
-            last["xa"] = state[inside[0] - 1, a] if inside.size and inside[0] > 0 else last["xa"]
-            for k in inside:
-                sample, reference = fullState(time_s[k], solution.sol(time_s[k]))
-                sample[theta] = (sample[theta] + np.pi) % (2 * np.pi) - np.pi
-                state[k] = sample
-                residualNorm[k] = np.linalg.norm(rms["F"](sample, reference)[a], np.inf)
+            if inside.size:
+                # All samples of the interval at once; start from the solution at the solver steps.
+                nodes = []
+                for t, value in zip(solution.t, solution.y.T):
+                    nodes.append(solveAlgebraic(t, value, np.asarray(self.getReference(t, references), dtype=float)))
+                end = dict(last)
+                nodes = np.array(nodes)
+                xs = solution.sol(time_s[inside]).T
+                reference = np.array([self.getReference(t, references) for t in time_s[inside]], dtype=float)
+                guess = np.column_stack([np.interp(time_s[inside], solution.t, column) for column in nodes.T]
+                                        or [np.empty((inside.size, 0))])
+                z, norm = self._solveRMSAlgebraic(rms, xs, reference, [guess])
+                for k in np.flatnonzero(~(norm <= ResidualTolerance)):
+                    step = max(int(np.searchsorted(solution.t, time_s[inside[k]], side="right")) - 1, 0)
+                    last.update(z=nodes[step], xd=solution.y[:, step], reference=np.asarray(
+                        self.getReference(solution.t[step], references), dtype=float))
+                    z[k] = solveAlgebraic(time_s[inside[k]], xs[k], reference[k])
+                last.update(end)
+                inputs = [*xs.T, *reference.T]
+                y = np.column_stack([np.broadcast_to(value, inside.size) for value in rms["Y"](*z.T, *inputs)[:outputs]])
+                linear = y @ rms["N"].T
+                x = rms["X"](*linear.T[branches:], *z.T[implicit:], *inputs)[d.size:]
+                samples = np.empty((inside.size, x0.size))
+                samples[:, :branches] = linear[:, :branches]
+                samples[:, d] = xs
+                for column, value in zip(fastDevices, x):
+                    samples[:, column] = value
+                F = rms["FList"](*samples.T, *reference.T)
+                residualNorm[inside] = np.max([np.broadcast_to(np.abs(F[row]), inside.size) for row in a], axis=0) if a.size else 0.0
+                samples[:, theta] = (samples[:, theta] + np.pi) % (2 * np.pi) - np.pi
+                state[inside] = samples
             if inside.size:
                 nextOutput = max(nextOutput, int(inside[-1]) + 1)
             if streaming:
@@ -573,7 +666,7 @@ class System(ABC):
 
     def correctRMS(
         self, rmsResult: Mapping[str, Any], *, cutoff_Hz: float = 1000.0,
-        eigenvalueSamples: int = 200,
+        eigenvalueSamples: int = 200, progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """First-order (LTV) correction of an RMS trajectory, in the DQ frame.
 
@@ -598,6 +691,9 @@ class System(ABC):
         correction itself, and a weakly unstable high-frequency mode cannot
         grow without the EMT nonlinearities that bound it. ``cutoff_Hz=inf``
         integrates every mode (plain LTV model).
+
+        ``progress`` receives a status line about every 2 s. Raises ``InterruptedError``
+        when ``stopRequest`` is set.
         """
         started = perf_counter()
         time_s = np.asarray(rmsResult["time_s"], dtype=float)
@@ -613,7 +709,13 @@ class System(ABC):
         Ead = np.empty((count, na, d.size))  # A_aa^-1 A_ad
         Eau = np.empty((count, na, references.shape[1]))  # A_aa^-1 B_a
         xdRate = np.empty((count, d.size))
+        reported = perf_counter()
         for k in range(count):
+            if self.stopRequest.is_set():
+                raise InterruptedError
+            if progress and perf_counter() - reported > 2:
+                reported = perf_counter()
+                progress(f"linearizing along the trajectory: sample {k} of {count}")
             A = rms["A"](stateRMS[k], references[k])
             B = rms["B"](stateRMS[k], references[k]).reshape(len(self.stateNames), -1)
             Aaa[k] = A[np.ix_(a, a)]
@@ -637,6 +739,11 @@ class System(ABC):
         current = np.zeros(na, dtype=complex)
         quasiStaticCount = np.zeros(count, dtype=int)
         for k in range(count - 1):
+            if self.stopRequest.is_set():
+                raise InterruptedError
+            if progress and perf_counter() - reported > 2:
+                reported = perf_counter()
+                progress(f"integrating the fast modes: sample {k} of {count}")
             h = tau[k + 1] - tau[k]
             referenceRate = (references[k + 1] - references[k]) / h
             r0, r1 = forcing(k, referenceRate), forcing(k + 1, referenceRate)

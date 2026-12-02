@@ -47,6 +47,8 @@ CodeSim extensions:
 * ``.options sbase= vbase= freq= residualtol= units=si|pu``: system base in VA,
   line-line V and Hz, initialization tolerance, and the unit of R/L/C values
   (``pu``: per unit on the system base, L and C as reactance/susceptance).
+* ``.options rmsmethod= rmsreltol= rmsabstol= rmsmaxstep=``: solver settings of the RMS
+  simulation (same methods as ``method``; ``rmsmaxstep`` in s). EMT settings do not apply to it.
 * ``.hdl file.py`` imports a Python file so its ``@device`` classes can be used.
 * An ``X`` model is a ``.model`` or ``.subckt`` name, a built-in component name
   (``codesimpy.components``), a ``@device`` class name or a dotted ``module.Class`` path.
@@ -117,7 +119,8 @@ _METHODS = {
     "rk45": "RK45", "rk23": "RK23", "dop853": "DOP853", "radau": "Radau",
     "bdf": "BDF", "gear": "BDF", "lsoda": "LSODA",
 }
-_NUMERIC_OPTIONS = ("sbase", "vbase", "freq", "reltol", "abstol", "residualtol")
+_NUMERIC_OPTIONS = ("sbase", "vbase", "freq", "reltol", "abstol", "residualtol",
+                    "rmsreltol", "rmsabstol", "rmsmaxstep")
 # LTspice cards CodeSim does not run: skipped with a warning.
 _IGNORED_CARDS = {
     ".ac", ".dc", ".noise", ".tf", ".four", ".op", ".step", ".temp", ".wave", ".backanno",
@@ -455,10 +458,10 @@ class NetlistSystem(System):
                     continue
                 if card in (".options", ".option", ".opt"):
                     for key, (raw, value) in pairs.items():
-                        if key in ("method", "units"):
+                        if key in ("method", "rmsmethod", "units"):
                             options[key] = value.strip("'\"").lower()
-                            if key == "method" and options[key] not in _METHODS:
-                                raise SyntaxError(f"unknown method {value!r}; use one of {', '.join(_METHODS)}", (file, number, 0, None))
+                            if key in ("method", "rmsmethod") and options[key] not in _METHODS:
+                                raise SyntaxError(f"unknown {key} {value!r}; use one of {', '.join(_METHODS)}", (file, number, 0, None))
                             if key == "units" and options[key] not in ("si", "pu"):
                                 raise SyntaxError("units must be 'si' or 'pu'", (file, number, 0, None))
                         elif key in _NUMERIC_OPTIONS:
@@ -466,7 +469,7 @@ class NetlistSystem(System):
                             options[key] = len(sources) - 1
                         else:
                             notes.append(f"{location}: option {raw} is not used by CodeSim (known: "
-                                         f"{', '.join((*_NUMERIC_OPTIONS, 'method', 'units'))}); ignored")
+                                         f"{', '.join((*_NUMERIC_OPTIONS, 'method', 'rmsmethod', 'units'))}); ignored")
                     for flag in positional[1:]:
                         if flag.lower() != "reject_number_tails":
                             notes.append(f"{location}: option {flag} is not used by CodeSim; ignored")
@@ -1151,6 +1154,11 @@ class NetlistSystem(System):
             "rtol": option.get("reltol", 1e-3),
             "atol": option.get("abstol", 1e-5),
         }
+        if "rmsmethod" in cls._options:
+            self.rmsSolverSettings["method"] = _METHODS[cls._options["rmsmethod"]]
+        for key, setting in (("rmsreltol", "rtol"), ("rmsabstol", "atol"), ("rmsmaxstep", "max_step")):
+            if key in option:
+                self.rmsSolverSettings[setting] = option[key]
         self.parameters, self.parameterNames = p, list(p)
 
         # Lookups for the time-domain expressions: state columns, retained buses, branches.

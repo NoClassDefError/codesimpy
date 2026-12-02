@@ -76,7 +76,7 @@ $$
 
 Each device contributes two power-flow equations $F(P,Q,V,\theta)=0$ at its bus (with its references substituted). After the power flow, `initFromPowerFlow` gives an initial guess of the device state in the frame of its bus voltage ($\bm v_{dq}=[V,0]^\top$, so $\theta$ equals the bus angle), and the system solves $\bm f_{\text{init}}(\bm x)=\bm 0$ by least squares, where $\bm f_{\text{init}}$ is every state equation except the frame angles listed in `thetaIndices` (`getFInit`). In the steady state $\bm i_{dq}$ at the terminal is $[P,-Q]^\top/V$.
 
-**RMS model.** `getRMSEquationsSym` returns the EMT model with $\dot{\bm x}_f=0$ as a DAE: $\dot{\bm x}_s=\bm f_{\text{rms}}$ for the slow states (`thetaIndices` and `rmsDynamicIndices`) and $\bm 0=\bm g_{\text{rms}}$ for the others. The equations are written in a global frame rotating at 1 pu, so each frame-angle row becomes $\dot\theta=\omega-1$.
+**RMS model.** `getRMSEquationsSym` sets the fast rows of the EMT model to zero ($\dot{\bm x}_f=0$) and solves them for a known port voltage. It returns `(f_rms, x_rms, g_rms, y_rms)`: $\dot{\bm x}_s=\bm f_{\text{rms}}$ for the slow states (`thetaIndices` and `rmsDynamicIndices`) and $\bm 0=\bm g_{\text{rms}}$ for the rows without an explicit solution (usually none); `x_rms` holds the formulas of the other fast states and `y_rms` the port current (the voltage of an ideal source). The network is linear, so Newton only solves the bus voltages of nonlinear devices and the few states of `g_rms`. The equations are written in a global frame rotating at 1 pu, so each frame-angle row becomes $\dot\theta=\omega-1$.
 
 (cmp-overview)=
 ### 1.6 Overview

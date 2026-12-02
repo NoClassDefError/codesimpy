@@ -13,7 +13,7 @@ import sympy as sp
 from scipy.linalg import eig
 from scipy.optimize import least_squares, root
 
-from .symbolic import cseJacobian, expandCse, lambdifyCse, splitColumns
+from .symbolic import cseJacobian, expandCse, lambdifyCse, pruneReplacements, splitColumns
 
 # Symbolic models keyed by RLGrid._structureKey(); oldest entries are evicted first.
 _MODEL_CACHE: "OrderedDict[tuple, dict[str, Any]]" = OrderedDict()
@@ -126,7 +126,7 @@ class RLGrid:
             self.clusters.append({
                 "nodes": nodes, "columns": columns, "devices": devices, "removed": removed,
                 "kept": [column for column in inductive if column not in removed],
-                "symbols": symbols,
+                "symbols": symbols, "combinations": voltageFreeCombinations,
                 "Lsym": {column: sp.Symbol(f"Lc{column + 1}", real=True) for column in columns},
                 "Rsym": {column: sp.Symbol(f"Rc{column + 1}", real=True) for column in columns},
                 "label": ", ".join(names[node] for node in nodes),
@@ -214,7 +214,30 @@ class RLGrid:
 
         # 8. Symbolic model (built once per structure, see _structureKey).
         self.refreshParameters(rebuild=True)
-        self._buildSymbolicModel()
+        # Built on first use (see __getattr__), so loading a model stays fast. Clusters are
+        # reduced now: the reduction reports warnings and rejects irreducible networks.
+        if self.clusters:
+            self._buildSymbolicModel()
+
+    #: Attributes set by :meth:`_buildSymbolicModel`; reading one builds the model.
+    _SYMBOLIC_ATTRIBUTES = frozenset({
+        "_modelEntry", "_intermediates", "_reductionWarnings", "f", "g", "f_init_sym",
+        "_f_init_residual", "fInitStateIndices", "f_core", "g_core", "f_init_core",
+        "f_numeric", "g_numeric", "f_init",
+    })
+
+    def __getattr__(self, name: str) -> Any:
+        """Build the symbolic model when one of its attributes is first read."""
+        # "parameterMap" is missing only on an uninitialized object (e.g. while copying).
+        if (name in RLGrid._SYMBOLIC_ATTRIBUTES and "parameterMap" in self.__dict__
+                and not self.__dict__.get("_building")):
+            self._building = True
+            try:
+                self._buildSymbolicModel()
+            finally:
+                self._building = False
+            return self.__dict__[name]
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def getStateAndOutputEquationsSym(self) -> tuple[sp.Matrix, sp.Matrix]:
         """EMT model ``dx/dtau = f``, outputs ``g = [ib, vn, deviceCurrent, v_floating, i_floating]``.
@@ -246,10 +269,10 @@ class RLGrid:
         for i, (Vdev, Idev) in enumerate(zip(self.Vdev, self.Idev)):
             indices = [2 * i, 2 * i + 1]
             voltageSubs = dict(zip(Vdev.u, [Vdev.Inputscale * networkCurrent[j] for j in indices]))
-            voltage = Vdev.Outputscale * Vdev.g.subs(voltageSubs, simultaneous=True)
+            voltage = Vdev.Outputscale * Vdev.g.xreplace(voltageSubs)
             vn[indices[0]], vn[indices[1]] = voltage[0], voltage[1]
             currentSubs = dict(zip(Idev.u, [Idev.Inputscale * vn[j] for j in indices]))
-            current = Idev.Outputscale * Idev.g.subs(currentSubs, simultaneous=True)
+            current = Idev.Outputscale * Idev.g.xreplace(currentSubs)
             deviceCurrent[indices[0]], deviceCurrent[indices[1]] = current[0], current[1]
 
         # 3. Extra current devices on retained nodes: same voltage vn, their currents add.
@@ -257,10 +280,10 @@ class RLGrid:
         for index, (device, node) in enumerate(self.attached):
             if node < self.n:
                 currentSubs = dict(zip(device.u, [device.Inputscale * vn[j] for j in (2 * node, 2 * node + 1)]))
-                current = device.Outputscale * device.g.subs(currentSubs, simultaneous=True)
+                current = device.Outputscale * device.g.xreplace(currentSubs)
                 deviceCurrent[2 * node] += current[0]
                 deviceCurrent[2 * node + 1] += current[1]
-                attachedRows[index] = device.f.subs(currentSubs, simultaneous=True)
+                attachedRows[index] = device.f.xreplace(currentSubs)
 
         # 4. Clusters (nodes without a voltage device): write each one as the DAE
         #        E dz/dt = F(z, v),   0 = KCL(z, v)
@@ -298,7 +321,7 @@ class RLGrid:
                 injection[node] += device.Outputscale * device.g
                 clusterStates.extend(device.x)
                 E.extend([1] * device.n)
-                clusterF.extend(device.f.subs(portSubs, simultaneous=True))
+                clusterF.extend(device.f.xreplace(portSubs))
             # 4b. Branches: inductive ones are states, L di/dt = (v+ - v-) - R i; resistive
             #     ones (L = 0) are algebraic, i = (v+ - v-) / R.
             branchCurrent = {}
@@ -369,8 +392,8 @@ class RLGrid:
             voltageSubs = dict(zip(Vdev.u, [Vdev.Inputscale * item for item in voltageInput]))
             currentSubs = dict(zip(Idev.u, [Idev.Inputscale * vn[j] for j in indices]))
             stateParts.extend([
-                Vdev.f.subs(voltageSubs, simultaneous=True),
-                Idev.f.subs(currentSubs, simultaneous=True),
+                Vdev.f.xreplace(voltageSubs),
+                Idev.f.xreplace(currentSubs),
             ])
         for index, (device, node) in enumerate(self.attached):
             stateParts.append(attachedRows[index] if node < self.n
@@ -577,6 +600,7 @@ class RLGrid:
             warnings.warn(f"{self.systemName}: {message}", stacklevel=3)
         self._modelEntry = entry
         self._intermediates = list(entry["intermediates"])
+        self._reductionWarnings = list(entry["warnings"])
         for name in ("A_cse", "A_sym", "A_core"):
             self.__dict__.pop(name, None)
 
@@ -620,7 +644,7 @@ class RLGrid:
                 stateOffset + i for i in range(device.n) if i not in device.thetaIndices
             )
             stateOffset += device.n
-            residualParts.append(init.subs(substitutions, simultaneous=True))
+            residualParts.append(init.xreplace(substitutions))
         f_init_residual = sp.Matrix.vstack(*residualParts)
         fInitStateIndices = np.asarray(residualStateIndices, dtype=int)
         if fInitStateIndices.size != f_init_residual.rows:
@@ -692,55 +716,195 @@ class RLGrid:
                        else floatingVoltage[2 * (node - self.n):2 * (node - self.n) + 2, :])
             yield device, dict(zip(device.u, [device.Inputscale * item for item in voltage]))
 
-    def getRMSEquationsSym(self) -> tuple[sp.Matrix, sp.Matrix, list[int]]:
-        """RMS model of the grid in the DQ frame rotating at 1 pu, as a DAE.
+    def getRMSEquationsSym(self) -> tuple[list[sp.Expr], dict[sp.Symbol, sp.Expr], list[sp.Expr], list[sp.Expr], dict[str, Any]]:
+        """RMS model of all devices in the DQ frame rotating at 1 pu, for known bus voltages.
 
-        ``dx_s/dtau = f_rms`` for the slow states (each device's ``f_rms``) and
-        ``0 = g_rms`` for every other state: the branch rows
-        ``L^-1 (A^T v - R i) - J i`` and each device's ``g_rms``, with the same
-        port substitutions as the EMT model. Returns ``(f_rms, g_rms, slow)``,
-        ``slow`` being the global indices of the slow states.
+        Returns ``(f_rms, x_rms, g_rms, y_rms, ports)``; the first four are those of
+        ``Device.getRMSEquationsSym`` for the whole grid, on the system base, with
+
+        * ``x_rms`` led by the voltages of the source buses (functions of slow states);
+        * ``y_rms``: the inputs of the linear network: currents injected at the ``tear`` and
+          source buses, the terms ``e`` of the reduced-bus devices, then the source voltages.
+          ``e = d(i)/dtau - J i`` with constant fast states, i.e. ``(w - 1) J i``: the
+          branch removed at a reduced bus carries the device current, which rotates with ``w``.
+
+        ``ports`` describes the network side: ``v`` (voltage symbols per power-flow node),
+        ``sources`` (current symbols per source bus), ``tear`` (buses whose voltage is a Newton
+        unknown), ``implicit`` (fast states without a formula, the other unknowns), ``eNodes``
+        and ``shunts`` (``(bus, G)`` of the devices that only draw ``-G v``, e.g. capacitors).
         """
-        f_rms: list[sp.Expr] = []
-        g_rms: list[sp.Expr] = list(self.f_init_sym[:self.branchStateCount, :])
-        slow: list[int] = []
-        offset = self.branchStateCount
-        for device, substitutions in self._devicePortSubstitutions(self.g):
-            fDevice, gDevice = device.getRMSEquationsSym()
-            f_rms.extend(sp.Matrix(fDevice).subs(substitutions, simultaneous=True))
-            g_rms.extend(sp.Matrix(gDevice).subs(substitutions, simultaneous=True))
-            slow.extend(offset + i for i in sorted(set(device.thetaIndices) | set(device.rmsDynamicIndices)))
-            offset += device.n
-        return sp.Matrix(f_rms), sp.Matrix(g_rms), slow
+        devices = [(device, node) for node, pair in enumerate(zip(self.Vdev, self.Idev)) for device in pair]
+        devices += self.attached
+        parameters = set(self.parameterMap["parameterSymbols"])
+        v = {node: [sp.Dummy(f"v{axis}_{node}", real=True) for axis in "dq"] for _, node in devices}
+        injection = {node: [sp.S.Zero, sp.S.Zero] for node in v}
+        f_rms, x_rms, g_rms, e, sourceVoltages = [], {}, [], [], {}
+        ports: dict[str, Any] = {"v": v, "sources": {}, "tear": [], "implicit": [], "eNodes": [], "shunts": []}
+        for device, node in devices:
+            f, formulas, g, y = device.getRMSEquationsSym()
+            slow = sorted(set(device.thetaIndices) | set(device.rmsDynamicIndices))
+            fast = [device.x[i] for i in range(device.n) if i not in slow]
+            voltage = device.type == "Voltage"
+            source = voltage and y == list(device.g)
+            scale = 1 / device.Inputscale if voltage else device.Outputscale
+            subs = {symbol: value * (1 / device.Outputscale if voltage else device.Inputscale)
+                    for symbol, value in zip(device.y if voltage else device.u, v[node])}
+            if source:
+                ports["sources"][node] = [sp.Dummy(f"i{axis}_{node}", real=True) for axis in "dq"]
+                subs.update({symbol: device.Inputscale * value
+                             for symbol, value in zip(device.u, ports["sources"][node])})
+                for symbol, item in zip(v[node], y):
+                    for name, formula in reversed(formulas.items()):
+                        item = item.xreplace({name: formula})
+                    sourceVoltages[symbol] = device.Outputscale * item
+            else:
+                current = sp.Matrix(y)
+                G = None
+                if voltage and not g:
+                    # A shunt draws a current linear in its voltage, whatever its states.
+                    if len(formulas) <= 4:
+                        for name, formula in reversed(formulas.items()):
+                            current = current.xreplace({name: formula})
+                        matrix = current.jacobian(device.y).applyfunc(lambda item: sp.trigsimp(sp.expand(item)))
+                        offset = current.xreplace(dict.fromkeys(device.y, sp.S.Zero))
+                        if matrix.free_symbols <= parameters and all(sp.expand(item) == 0 for item in offset):
+                            G = matrix
+                if G is not None:
+                    ports["shunts"].append((node, scale / device.Outputscale * G))
+                else:
+                    injection[node] = [total + scale * item.xreplace(subs) for total, item in zip(injection[node], y)]
+                    if voltage:
+                        # x_rms holds the current of this port.
+                        fast += list(device.u)
+                    elif node >= self.n and slow:
+                        rate = sp.Matrix(y).jacobian([device.x[i] for i in slow]) * sp.Matrix(
+                            [device.f[i] for i in slow])
+                        e += [scale * item.xreplace(subs) for item in (rate[0] + y[1], rate[1] - y[0])]
+                        ports["eNodes"].append(node)
+            x_rms.update((symbol, formula.xreplace(subs)) for symbol, formula in formulas.items())
+            f_rms += [item.xreplace(subs) for item in f]
+            g_rms += [item.xreplace(subs) for item in g]
+            ports["implicit"] += [symbol for symbol in fast if symbol not in formulas]
+        ports["tear"] = [node for node in v if node not in ports["sources"] and any(item != 0 for item in injection[node])]
+        y_rms = [item for node in [*ports["tear"], *ports["sources"]] for item in injection[node]] + e
+        y_rms += [symbol for node in ports["sources"] for symbol in v[node]]
+        return f_rms, {**sourceVoltages, **x_rms}, g_rms, y_rms, ports
 
     @property
     def rms(self) -> dict[str, Any]:
         """Compiled RMS model, built on first use and shared via the model cache.
 
-        ``F`` has one row per state: ``f_rms`` at the slow (differential) states
-        and ``g_rms`` at the others (algebraic, ``0 = F_a``). Keys:
-        ``differentialIndices``, ``algebraicIndices``, ``F`` (``F(x, u)``), ``A``
-        (``dF/dx``), ``B`` (``dF/du``), ``F_sym`` and the CSE-form Jacobians
-        ``A_cse`` / ``B_cse`` (see :func:`cseJacobian`).
+        Original rows, one per state: the EMT rows in the DQ frame, with ``0 = F_a`` at the
+        fast (algebraic) states. Keys ``differentialIndices``, ``algebraicIndices``, ``F``
+        (``F(x, u)``), ``A`` (``dF/dx``), ``B`` (``dF/du``), ``F_sym``, the CSE-form Jacobians
+        ``A_cse`` / ``B_cse`` (see :func:`cseJacobian`) and ``FList``, which takes one
+        array per state and reference.
+
+        Explicit form used by ``System.simulateRMS`` (see :meth:`getRMSEquationsSym`). ``z`` are
+        the Newton unknowns (tear-bus voltages, then implicit states), ``xs`` the slow states;
+        the functions take scalars or one array per argument and return a list:
+
+        * ``Y(*z, *xs, *u)``: ``y_rms`` then ``g_rms``; ``dY``: its Jacobian in ``z``, row by row;
+        * ``Z``: the tear-bus voltages of the linear network are ``Z y_rms``;
+        * ``N``: its other results ``N y_rms``: branch-current states, then the voltage of
+          every device bus and the source currents;
+        * ``X(*(voltages, source currents), *implicit, *xs, *u)``: ``f_rms``, then the fast
+          device states;
+        * ``tear``, ``implicit``: the tear buses (power-flow nodes) and the state indices of ``z``.
         """
         if "rms" not in self._modelEntry:
-            f_rms, g_rms, slow = self.getRMSEquationsSym()
-            fast = [i for i in range(len(self.x)) if i not in slow]
-            F = sp.zeros(len(self.x), 1)
-            for rows, indices in ((f_rms, slow), (g_rms, fast)):
-                for row, index in zip(rows, indices):
-                    F[index] = row
+            slow, offset = [], self.branchStateCount
+            rows = list(self.f_init_sym[:offset, :])
+            for device, substitutions in self._devicePortSubstitutions(self.g):
+                rows += [row - (1 if i in device.thetaIndices else 0)
+                         for i, row in enumerate(device.f.xreplace(substitutions))]
+                slow += [offset + i for i in sorted(set(device.thetaIndices) | set(device.rmsDynamicIndices))]
+                offset += device.n
+            F = sp.Matrix(rows)
             # One CSE pass for [dF/dx, dF/du], split afterwards.
             Ax, Bu = splitColumns(*cseJacobian(F, list(self.x) + list(self.u), intermediates=self._intermediates), len(self.x))
+            f_rms, x_rms, g_rms, y_rms, ports = self.getRMSEquationsSym()
+            fast = [symbol for i, symbol in enumerate(self.x) if i >= self.branchStateCount and i not in slow]
+            parameters = list(self.parameterMap["parameterSymbols"])
+            inputs = [self.x[i] for i in slow] + list(self.u) + parameters
+            voltages = [symbol for pair in ports["v"].values() for symbol in pair]
+            z = [symbol for node in ports["tear"] for symbol in ports["v"][node]] + ports["implicit"]
+            sourceCurrents = [symbol for pair in ports["sources"].values() for symbol in pair]
+            formulas = list(x_rms.items())
+            dY = cseJacobian(y_rms + g_rms, z, intermediates=formulas) if z else ([], sp.zeros(0, 0))
             self._modelEntry["rms"] = {
                 "differential": tuple(slow), "F_sym": sp.ImmutableMatrix(F),
                 "A_cse": Ax, "B_cse": Bu,
                 "FFunction": self._lambdify(F),
+                "FList": self._lambdify(list(F)),
                 "AFunction": self._lambdifyCse(*Ax),
                 "BFunction": self._lambdifyCse(*Bu),
+                "Y": self._lambdify(y_rms + g_rms, z + inputs, formulas),
+                "dY": self._lambdify(list(dY[1]), z + inputs, dY[0]),
+                "X": self._lambdify(f_rms + fast, voltages + sourceCurrents + ports["implicit"] + inputs,
+                                    [pair for pair in formulas if pair[0] not in voltages]),
+                "shunts": sp.lambdify(parameters, [list(G) for _, G in ports["shunts"]], modules="numpy"),
+                "ports": {
+                    "devices": list(ports["v"]), "sources": list(ports["sources"]), "tear": ports["tear"],
+                    "eNodes": ports["eNodes"], "shunts": [node for node, _ in ports["shunts"]],
+                    # State index of each implicit unknown (-1: a port current).
+                    "implicit": [self.x.index(symbol) if symbol in self.x else -1 for symbol in ports["implicit"]],
+                },
             }
         entry = self._modelEntry["rms"]
         differential = entry["differential"]
+        parameters = self.parameterMap["parameterValues"].tolist()
+
+        # Linear network with the current parameter values, for unit y_rms: unknowns are the
+        # node voltages, then the branch currents (DQ pairs).
+        ports = entry["ports"]
+        columns = {column: self.b + k for k, column in enumerate(self.floatingColumns)}
+        L = np.r_[self.L, np.zeros(len(columns))]
+        R = np.r_[self.R, np.zeros(len(columns))]
+        for cluster in self.clusters:
+            for column in cluster["columns"]:
+                L[columns[column]] = self.p[str(cluster["Lsym"][column])]["num"]
+                R[columns[column]] = self.p[str(cluster["Rsym"][column])]["num"]
+        nodeCount, branchCount = self.pfA.shape
+        injected = [*ports["tear"], *ports["sources"]]
+        eStart = 2 * len(injected)
+        vStart = eStart + 2 * len(ports["eNodes"])
+        voltage = lambda node: slice(2 * node, 2 * node + 2)
+        branch = lambda column: slice(2 * (nodeCount + column), 2 * (nodeCount + column) + 2)
+        system = np.zeros((2 * (nodeCount + branchCount),) * 2)
+        inputs = np.zeros((system.shape[0], vStart + 2 * len(ports["sources"])))
+        for node in range(nodeCount):  # current balance: branches leaving = injected
+            for column in np.flatnonzero(self.pfA[node]):
+                system[voltage(node), branch(column)] = self.pfA[node, column] * np.eye(2)
+                system[branch(column), voltage(node)] = -self.pfA[node, column] * np.eye(2)
+        for node, G in zip(ports["shunts"], entry["shunts"](*parameters)):
+            system[voltage(node), voltage(node)] -= np.reshape(G, (2, 2))
+        for k, node in enumerate(injected):
+            inputs[voltage(node), 2 * k:2 * k + 2] = np.eye(2)
+        balance, balanceInputs = system.copy(), inputs.copy()
+        for k, node in enumerate(ports["sources"]):  # the voltage is known instead
+            system[voltage(node)] = 0
+            system[voltage(node), voltage(node)] = np.eye(2)
+            inputs[voltage(node)] = 0
+            inputs[voltage(node), vStart + 2 * k:vStart + 2 * k + 2] = np.eye(2)
+        for column in range(branchCount):  # (R + J L) i - drop = 0
+            system[branch(column), branch(column)] = [[R[column], -L[column]], [L[column], R[column]]]
+        for cluster in self.clusters:  # the removed branches also drop L di/dtau of e
+            if not cluster["removed"]:
+                continue
+            coefficients = np.linalg.solve(
+                cluster["combinations"] @ self._fullIncidence[np.ix_(cluster["nodes"], cluster["removed"])],
+                cluster["combinations"])
+            for row, column in enumerate(cluster["removed"]):
+                for k, node in enumerate(ports["eNodes"]):
+                    original = self.floatingNodes[node - self.n]
+                    if original in cluster["nodes"]:
+                        gain = coefficients[row, cluster["nodes"].index(original)]
+                        inputs[branch(columns[column]), eStart + 2 * k:eStart + 2 * k + 2] = (
+                            -L[columns[column]] * gain * np.eye(2))
+        network = np.linalg.solve(system, inputs)
+        kept = [columns[column] for cluster in self.clusters for column in cluster["kept"]]
+        sourceCurrents = balance @ network - balanceInputs
         return {
             "differentialIndices": np.asarray(differential, dtype=int),
             "algebraicIndices": np.asarray(
@@ -750,26 +914,44 @@ class RLGrid:
             "F": self._wrap(entry["FFunction"]),
             "A": self._wrap(entry["AFunction"], matrix=True),
             "B": self._wrap(entry["BFunction"], matrix=True),
+            "FList": lambda *values: entry["FList"](*values, *parameters),
+            "Y": lambda *values: entry["Y"](*values, *parameters),
+            "dY": lambda *values: entry["dY"](*values, *parameters),
+            "X": lambda *values: entry["X"](*values, *parameters),
+            "Z": np.vstack([network[voltage(node)] for node in ports["tear"]] or [network[:0]]),
+            "N": np.vstack([network[branch(column)] for column in [*range(self.b), *kept]]
+                           + [network[voltage(node)] for node in ports["devices"]]
+                           + [sourceCurrents[voltage(node)] for node in ports["sources"]]),
+            "tear": ports["tear"], "implicit": ports["implicit"],
         }
 
-    def _lambdify(self, expression: sp.Matrix):
-        """Compile an expression; arguments are states, references, then parameters."""
-        arguments = list(self.x) + list(self.u) + list(self.parameterMap["parameterSymbols"])
-        if not self._intermediates:
+    def _lambdify(self, expression: Any, arguments: Any = None, intermediates: Any = None):
+        """Compile a matrix or list; default arguments: states, references, then parameters."""
+        if arguments is None:
+            arguments = list(self.x) + list(self.u) + list(self.parameterMap["parameterSymbols"])
+        if intermediates is None:
+            intermediates = self._intermediates
+        intermediates = pruneReplacements(list(intermediates), sp.Matrix(expression))
+        if not intermediates:
             return sp.lambdify(arguments, expression, modules="numpy", cse=True, docstring_limit=0)
         # Reduced bus voltages (localDAEreduction) are computed first from their definitions.
         # One definition at a time: a definition may use the symbols defined before it.
         head, names = [], sp.numbered_symbols("_d", real=True)
-        for symbol, definition in self._intermediates:
+        for symbol, definition in intermediates:
             replacements, reducedDefinition = sp.cse([definition], symbols=names)
             head += replacements + [(symbol, reducedDefinition[0])]
+        if isinstance(expression, list):
+            replacements, reduced = sp.cse(expression, symbols=sp.numbered_symbols("_c", real=True))
+            return lambdifyCse(arguments, head + replacements, reduced)
         replacements, reduced = sp.cse(sp.Matrix(expression), symbols=sp.numbered_symbols("_c", real=True))
         return lambdifyCse(arguments, head + replacements, reduced[0])
 
     def _lambdifyCse(self, replacements, expression: sp.Matrix):
         """Compile a CSE-form expression (see :func:`lambdifyCse`); same arguments as :meth:`_lambdify`."""
         arguments = list(self.x) + list(self.u) + list(self.parameterMap["parameterSymbols"])
-        return lambdifyCse(arguments, replacements, expression)
+        # The entries of a Jacobian still share many terms.
+        shared, reduced = sp.cse(sp.Matrix(expression), symbols=sp.numbered_symbols("_c", real=True))
+        return lambdifyCse(arguments, list(replacements) + shared, reduced[0])
 
     def _compile(self, expression: sp.Matrix, matrix: bool = False):
         return self._wrap(self._lambdify(expression), matrix=matrix)

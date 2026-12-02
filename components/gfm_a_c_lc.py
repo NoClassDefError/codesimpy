@@ -4,6 +4,7 @@ import numpy as np
 import sympy as sp
 
 from ..core import Device
+from ..core.symbolic import realMax
 
 
 class GFM_A_C_LC(Device):
@@ -48,7 +49,7 @@ class GFM_A_C_LC(Device):
         vs = Vref * sp.Matrix([sp.cos(delta), sp.sin(delta)])
         diref = (vs - vc - Rv * iref - w * Lv * J * iref) / Lv
         r2 = (iref.T * iref)[0]
-        denominator = sp.sqrt((r2 + Imax**2 + sp.Abs(r2 - Imax**2)) / 2)
+        denominator = sp.sqrt(realMax(r2, Imax**2))
         ireflim = Imax * iref / denominator
         ei = ireflim - il
         vbridge = sp.Rational(1, 2) * vc + w * Lf * J * il + Kp_cc * ei + Ki_cc * xcc

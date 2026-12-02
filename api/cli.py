@@ -7,6 +7,7 @@ import sys
 import threading
 import warnings
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -51,6 +52,7 @@ class CLI:
         self.modelKey = ""
         self.operatingPoint = None
         self.running = True
+        self.correcting = False  # an RMS+Delta correction runs after its response was sent
         # Heavy descriptor parts (by identity) the extension already received.
         self.sentDescriptorParts: dict[str, Any] = {}
 
@@ -76,7 +78,9 @@ class CLI:
         def readStdin() -> None:
             for line in sys.stdin:
                 try:
-                    if json.loads(line).get("method") == "simulation.stop":
+                    method = json.loads(line).get("method")
+                    # A new request also ends a running RMS+Delta correction.
+                    if method == "simulation.stop" or (self.correcting and method != "layout.save"):
                         System.stopRequest.set()
                 except (ValueError, AttributeError):
                     pass  # reported when the line is dispatched
@@ -312,6 +316,10 @@ class CLI:
                 "simulation.completed", requestId,
                 systemName=self.systemName,
             )
+            # The signals already reached the extension as streamed chunks; leave
+            # them out of the response (listed in omittedFields) instead of resending.
+            if isinstance(descriptor, dict) and descriptor.get("signals"):
+                self.sentDescriptorParts["signals"] = descriptor["signals"]
             self.outputJsonFactory.writeResponse(requestId, {
                 "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
             })
@@ -338,7 +346,14 @@ class CLI:
         })
 
     def runRMS(self, requestId: Any, params: dict[str, Any]) -> None:
-        """RMS (phasor) simulation from the EMT operating point, optionally with the RMS+Delta correction."""
+        """RMS (phasor) simulation from the EMT operating point, optionally with the RMS+Delta correction.
+
+        The response is sent after the RMS run. The correction follows, with its descriptor
+        in an ``rms.corrected`` event; a stop or any new request ends it.
+        """
+        def status(message: str) -> None:
+            print(f"[rms] {message}", file=sys.stderr, flush=True)
+
         self.loadModel(params, saveSnapshot=False)
         operatingPoint = self.getOperatingPoint()
         solverSettings = {}
@@ -349,6 +364,10 @@ class CLI:
             solverSettings["max_step"] = maxStep_s
         time_s = self.outputTime()
         factory = self.system.outputJsonFactory
+        status("compiling the RMS model (first run of a model only)")
+        started = perf_counter()
+        self.system.rlGrid.rms
+        status(f"RMS model ready ({perf_counter() - started:.1f} s); simulating")
         # The extension replaces its RMS result with a live one when the run starts.
         self.sentDescriptorParts.pop("rmsSimulation", None)
         factory.beginSimulation(requestId, kind="rms")
@@ -365,19 +384,39 @@ class CLI:
             )
         finally:
             factory.endSimulation()
-        corrected = None
-        if params.get("correction"):
-            cutoff_Hz = float(params.get("cutoff_Hz") or 1000.0)
-            if not cutoff_Hz > 0:
-                raise ValueError("cutoff_Hz must be positive")
-            corrected = self.system.correctRMS(rms, cutoff_Hz=cutoff_Hz)
+        cutoff_Hz = float(params.get("cutoff_Hz") or 1000.0)
+        if params.get("correction") and not cutoff_Hz > 0:
+            raise ValueError("cutoff_Hz must be positive")
+        status(f"simulation finished ({rms['simulationTime_s']:.1f} s); saving the result")
         self.system.outputMatFactory.latestRMSResult = rms
-        self.system.outputMatFactory.latestRMSCorrected = corrected
-        factory.latestRMS = factory.serializeRMS(rms, corrected)
+        self.system.outputMatFactory.latestRMSCorrected = None
+        factory.latestRMS = factory.serializeRMS(rms)
         snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
+        # Set before the response, so that a request sent in reply to it ends the correction.
+        self.correcting = bool(params.get("correction")) and not System.stopRequest.is_set()
         self.outputJsonFactory.writeResponse(requestId, {
             "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
         })
+        if not self.correcting:
+            return
+        try:
+            status("computing the RMS+Δ correction in the background (a new run ends it)")
+            corrected = self.system.correctRMS(
+                rms, cutoff_Hz=cutoff_Hz, progress=lambda message: status(f"RMS+Δ: {message}"))
+            status(f"RMS+Δ finished ({corrected['simulationTime_s']:.1f} s); saving the result")
+            self.system.outputMatFactory.latestRMSCorrected = corrected
+            factory.latestRMS = factory.serializeRMS(rms, corrected)
+            _, descriptor = self.system.outputMatFactory.saveSnapshot()
+            self.outputJsonFactory.writeEvent(
+                "rms.corrected", requestId, descriptor=self.responseDescriptor(descriptor))
+            status("RMS+Δ done")
+        except InterruptedError:
+            status("RMS+Δ correction stopped; the RMS result is kept")
+        except Exception as error:  # the request was already answered
+            status(f"RMS+Δ correction failed: {error}")
+        finally:
+            self.correcting = False
+            System.stopRequest.clear()
 
     def runInteractionAnalysis(self, params: dict[str, Any] | None = None):
         """Modal interaction analysis of the loaded system: one block per unit device plus the

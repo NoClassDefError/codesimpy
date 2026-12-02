@@ -4,6 +4,7 @@
 import numpy as np
 import sympy as sp
 from ..core import Device
+from ..core.symbolic import pos, saturate
 
 
 class GFL_C_F_L(Device):
@@ -34,11 +35,6 @@ class GFL_C_F_L(Device):
         vabc = sp.Matrix(self.u)
 
         p = lambda name: self.p[name]["sym"]
-        pos = lambda x: (x + sp.Abs(x)) / 2
-
-        def clip(x, lower, upper):
-            return lower + pos(x - lower) - pos(x - upper)
-
         J = sp.Matrix([[0, -1], [1, 0]])
         R = sp.Matrix([
             [sp.cos(theta), -sp.sin(theta)],
@@ -54,22 +50,22 @@ class GFL_C_F_L(Device):
 
         # PLL
         wRaw = p("w0") + p("KpPll") * vq + p("KiPll") * xPLL
-        w = clip(wRaw, p("wPllMin"), p("wPllMax"))
+        w = saturate(wRaw, p("wPllMin"), p("wPllMax"))
         dxPLL = vq + p("KawPll") * (w - wRaw)
 
         # Normal current priority
         Imax = p("Imax")
-        idNormal = clip(iref0[0], 0, Imax)
+        idNormal = saturate(iref0[0], 0, Imax)
         iqLimit = sp.sqrt(pos(Imax**2 - idNormal**2))
-        iqNormal = clip(iref0[1], -iqLimit, iqLimit)
+        iqNormal = saturate(iref0[1], -iqLimit, iqLimit)
         iNormal = sp.Matrix([idNormal, iqNormal])
 
         # LVRT reactive-current priority
-        iqLvrt = clip(
+        iqLvrt = saturate(
             -p("K1") * (p("Vth") - vmag), -Imax, Imax
         )
         idLimit = sp.sqrt(pos(Imax**2 - iqLvrt**2))
-        idLvrt = clip(p("Id2"), 0, idLimit)
+        idLvrt = saturate(p("Id2"), 0, idLimit)
         iLvrt = sp.Matrix([idLvrt, iqLvrt])
 
         lvrtMode = (1 + sp.tanh(50 * (p("Vth") - vmag))) / 2

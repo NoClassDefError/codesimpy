@@ -4,6 +4,7 @@ import numpy as np
 import sympy as sp
 
 from ..core import Device
+from ..core.symbolic import realMax
 
 
 class GFM_A_C_L(Device):
@@ -45,10 +46,7 @@ class GFM_A_C_L(Device):
         pccVoltage = rotation.T * pccVoltageStationary
 
         squaredMagnitude = iref.dot(iref)
-        denominator = sp.sqrt((
-            squaredMagnitude + p("Imax")**2
-            + sp.Abs(squaredMagnitude - p("Imax")**2)
-        ) / 2)
+        denominator = sp.sqrt(realMax(squaredMagnitude, p("Imax")**2))
         limitedReference = p("Imax") * iref / denominator
         currentError = limitedReference - current
         controllerVoltage = (

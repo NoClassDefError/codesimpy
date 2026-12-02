@@ -335,7 +335,7 @@ $\theta$ in each existing device:
   - –
 :::
 
-**RMS states.** `rmsDynamicIndices` lists the slow states that stay differential in the RMS model besides $\theta$: here $\delta$. The fast states (currents, integrators of the current loop) become algebraic, $0=f$.
+**RMS states.** `rmsDynamicIndices` lists the slow states that stay differential in the RMS model besides $\theta$: here $\delta$. The fast states (currents, integrators of the current loop) become algebraic, $0=f$, and are solved from formulas derived automatically.
 
 (guide-c-powerflow)=
 ### Step 5 — Power-flow equations
@@ -777,6 +777,8 @@ Cards CodeSim does not run are **skipped with a warning** shown in VS Code: `.ac
   - Meaning
 * - `.options sbase= vbase= freq= residualtol= units=si|pu`
   - System base (VA, line-line V, Hz), initialization tolerance, and the unit of R/L/C values. `units=pu`: values are per unit on the system base (L and C as reactance and susceptance), so per-unit tables paste as they are.
+* - `.options rmsmethod= rmsreltol= rmsabstol= rmsmaxstep=`
+  - Solver of the RMS simulation (`rmsmethod`: same names as `method`; `rmsmaxstep` in s; defaults `rk45`, 1e-7, 1e-9, 10 ms). EMT settings do not apply to it. Use `lsoda` if the slow states are stiff (e.g. a fast exciter).
 * - `.hdl file.py`
   - Imports a Python file so that its `@device` classes can be used as `X` models.
 * - `{name}` of the `.meas` card
