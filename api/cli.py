@@ -14,6 +14,7 @@ import numpy as np
 
 from .. import systems as _systems
 from ..core import System
+from ..core.rl_grid import _MODEL_CACHE
 from ..registry import discover
 from .output_json_factory import OutputJsonFactory
 
@@ -104,10 +105,17 @@ class CLI:
                     error,
                 )
 
+    @staticmethod
+    def status(scope: str, message: str) -> None:
+        """One progress line for the CodeSim output channel (stderr; stdout is the protocol)."""
+        print(f"[{scope}] {message}", file=sys.stderr, flush=True)
+
     def dispatch(self, request: dict[str, Any]) -> None:
         requestId = request.get("id")
         method = request["method"]
         params = request.get("params", {})
+        if params.get("resend"):
+            self.sentDescriptorParts = {}  # the extension no longer holds them
         if method == "getSystems":
             self.outputJsonFactory.writeResponse(requestId, list(self.registry.systems))
         elif method == "workspace.set":
@@ -116,13 +124,66 @@ class CLI:
         elif method == "workspace.get":
             self.outputJsonFactory.writeResponse(requestId, self.registry.describe())
         elif method == "model.load":
-            snapshotFile, descriptor = self.loadModel(params)
+            # Topology and diagram only; model.compile (or a run) builds the model.
+            self.loadModel(params, saveSnapshot=False)
+            snapshotFile, descriptor = self.system.outputMatFactory.loadTopology()
             self.outputJsonFactory.writeResponse(requestId, {
                 "systemName": self.systemName,
                 "parameters": self.system.outputJsonFactory.editableParameters(),
                 "options": self.options,
                 "descriptor": self.responseDescriptor(descriptor),
                 "snapshotFile": str(snapshotFile),
+                # New parameter values are only substituted: the built model stays usable.
+                "compiled": "rms" in _MODEL_CACHE.get(self.system.rlGrid._structureKey(), {}) if _MODEL_CACHE else False,
+            })
+        elif method == "model.compile":
+            System.stopRequest.clear()
+            self.loadModel(params, saveSnapshot=False)
+            try:
+                self.compileModel()
+            except InterruptedError:
+                self.status("compile", "stopped; the finished steps are kept")
+                _, descriptor = self.system.outputMatFactory.loadTopology()
+                self.outputJsonFactory.writeResponse(requestId, {
+                    "descriptor": self.responseDescriptor(descriptor), "snapshotFile": "",
+                    "compiled": False, "stopped": True,
+                })
+                return
+            finally:
+                System.stopRequest.clear()
+            started = perf_counter()
+            self.status("result", "restoring saved results and writing the snapshot")
+            snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot(
+                powerFlow=self.system.outputJsonFactory._powerFlowCache is not None)
+            self.status("result", f"snapshot ready ({perf_counter() - started:.2f} s)")
+            self.outputJsonFactory.writeResponse(requestId, {
+                "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
+                "compiled": True, "stopped": False,
+            })
+        elif method == "powerFlow.run":
+            System.stopRequest.clear()
+            self.loadModel(params, saveSnapshot=False)
+            self.compileModel(("powerflow",))  # does not need the reduced EMT model
+            started = perf_counter()
+            self.status("powerflow", "solving with the analytic network and symbolic device Jacobians")
+            powerFlow = self.system.outputJsonFactory.serializePowerFlow()
+            residual = "n/a" if powerFlow["residual"] is None else f"{powerFlow['residual']:.2e}"
+            self.status("powerflow", f"{'converged' if powerFlow['converged'] else 'NOT CONVERGED'}: residual {residual}, "
+                        f"{perf_counter() - started:.2f} s" + ("" if powerFlow["converged"] else f"; {powerFlow['message']}"))
+            if any(bus["V"] > 1e-6 for bus in powerFlow["buses"].values()):
+                energized = [item for item in powerFlow["buses"].items() if item[1]["V"] > 1e-6]  # ground is 0
+                low, high = (pick(energized, key=lambda item: item[1]["V"]) for pick in (min, max))
+                names = self.system.network["busNames"]
+                self.status("powerflow", "bus voltage " + " to ".join(
+                    f"{bus['V']:.4f} pu ({names[int(busId.split('-')[1]) - 1]})" for busId, bus in (low, high))
+                    + f"; losses {sum(flow['loss'] for flow in powerFlow['connections'].values()):.4f} pu")
+            compiled = "_modelEntry" in self.system.rlGrid.__dict__
+            if compiled:
+                snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
+            else:  # nothing to restore before the model is compiled
+                snapshotFile, descriptor = self.system.outputMatFactory.loadTopology()
+            self.outputJsonFactory.writeResponse(requestId, {
+                "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
             })
         elif method == "model.reset":
             self.resetModel()
@@ -138,8 +199,10 @@ class CLI:
             System.stopRequest.clear()
             self.runSimulation(requestId, params)
         elif method == "smallSignal.run":
+            System.stopRequest.clear()
             self.runSmallSignal(requestId, params)
         elif method == "interaction.run":
+            System.stopRequest.clear()
             self.runInteraction(requestId, params)
         elif method == "rms.run":
             System.stopRequest.clear()
@@ -195,9 +258,16 @@ class CLI:
             })
             # Build warnings (e.g. reduced buses) only reach stderr otherwise; send them to the
             # extension, which shows them as notifications.
+            started = perf_counter()
+            self.status("model", f"constructing {systemName} ({entry.source}{': ' + entry.file if entry.file else ''})")
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 self.system = systemClass(self.parameters)
+            grid, network = self.system.rlGrid, np.asarray(self.system.network["A"])
+            self.status("model", f"topology ready ({perf_counter() - started:.2f} s): {network.shape[0]} bus(es), "
+                        f"{network.shape[1]} branch(es), {len(self.system.stateNames)} state(s), "
+                        f"{len(self.system.referenceNames)} reference(s)"
+                        + (f", {len(grid.floatingNodes)} bus(es) to reduce" if grid.floatingNodes else ""))
             for warning in caught:
                 print(f"warning: {warning.message}", file=sys.stderr, flush=True)
             if caught:
@@ -211,6 +281,36 @@ class CLI:
             self.modelKey = modelKey
             self.operatingPoint = None
         return self.system.outputMatFactory.saveSnapshot() if saveSnapshot else (None, None)
+
+    def compileModel(self, stages: tuple[str, ...] = ("emt", "linearization", "powerflow", "rms")) -> None:
+        """Build the missing ``stages`` of the loaded system, reporting progress and warnings."""
+        grid = self.system.rlGrid
+        known = len(_MODEL_CACHE)
+        fresh = "_modelEntry" not in grid.__dict__
+        started = last = perf_counter()
+
+        def progress(message: str) -> None:
+            nonlocal last
+            if System.stopRequest.is_set():
+                raise InterruptedError("compile stopped")
+            now = perf_counter()
+            self.status("compile", f"{message} [+{now - last:.2f} s]")
+            last = now
+
+        self.status("compile", f"{len(self.system.stateNames)} states; stages: {', '.join(stages)}")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.system.compile(progress, stages=stages)
+        if fresh and "emt" in stages and len(_MODEL_CACHE) == known:
+            self.status("compile", "same structure as a compiled model: parameters substituted, model reused")
+        for warning in caught:
+            print(f"warning: {warning.message}", file=sys.stderr, flush=True)
+        if caught:
+            self.outputJsonFactory.writeEvent(
+                "model.warnings", None, systemName=self.systemName,
+                warnings=[str(warning.message) for warning in caught],
+            )
+        self.status("compile", f"ready ({perf_counter() - started:.2f} s)")
 
     def responseDescriptor(self, descriptor: Any) -> Any:
         """Leave out heavy descriptor parts the extension already holds unchanged.
@@ -269,12 +369,19 @@ class CLI:
         if self.system is not None and directory is not None:
             self.system.outputMatFactory.outputDirectory = directory
 
-    def getOperatingPoint(self):
+    def getOperatingPoint(self, stages: tuple[str, ...] = ("emt", "linearization", "powerflow")):
+        self.compileModel(stages)
         if self.operatingPoint is None:
+            started = perf_counter()
+            self.status("init", f"solving the operating point at t = {self.options['StartTime_s']:g} s")
             self.operatingPoint = self.system.initialize(
                 self.options["StartTime_s"],
                 ResidualTolerance=self.options["ResidualTolerance"],
             )
+            info = self.operatingPoint["initialization"]
+            self.status("init", f"operating point found ({perf_counter() - started:.2f} s): power-flow residual "
+                        f"{info['powerFlow']['residualInfNorm']:.2e}, state residual {info['residualInfNorm']:.2e}, "
+                        f"{info['output']['nfev']} evaluation(s)")
         return self.operatingPoint
 
     def outputTime(self) -> np.ndarray:
@@ -296,6 +403,11 @@ class CLI:
         self.loadModel(params, saveSnapshot=False)
         operatingPoint = self.getOperatingPoint()
         time_s = self.outputTime()
+        solver = {**self.system.solverSettings, **(self.options["SolverSettings"] or {})}
+        self.status("emt", f"simulating {time_s[0]:g} to {time_s[-1]:g} s, {time_s.size} samples; "
+                    + ", ".join(f"{key}={value}" for key, value in solver.items())
+                    + f"; breakpoints {list(self.options['Breakpoints_s'])}")
+        started = perf_counter()
         # The extension discards its signals when the run starts.
         self.sentDescriptorParts.pop("signals", None)
         self.system.outputJsonFactory.beginSimulation(requestId)
@@ -310,6 +422,8 @@ class CLI:
                 Breakpoints_s=self.options["Breakpoints_s"],
                 saveSnapshot=False,
             )
+            self.status("emt", f"simulation finished ({perf_counter() - started:.1f} s) at t = "
+                        f"{simulation['time_s'][-1]:g} s; saving the result")
             simulation["initialization"] = operatingPoint["initialization"]
             snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot(simulation)
             self.outputJsonFactory.writeEvent(
@@ -328,7 +442,12 @@ class CLI:
 
     def runSmallSignal(self, requestId: Any, params: dict[str, Any]) -> None:
         self.loadModel(params, saveSnapshot=False)
-        analysis = self.system.smallSignal.analyze(self.getOperatingPoint())
+        operatingPoint = self.getOperatingPoint()
+        started = perf_counter()
+        self.status("smallsignal", "building the state matrix and its eigenvalues")
+        analysis = self.system.smallSignal.analyze(operatingPoint)
+        self.status("smallsignal", f"{len(self.system.stateNames)} modes, {analysis['unstablePoleCount']} unstable "
+                    f"({perf_counter() - started:.2f} s); saving the result")
         snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
         self.outputJsonFactory.writeResponse(requestId, {
             "descriptor": self.responseDescriptor(descriptor),
@@ -338,8 +457,12 @@ class CLI:
 
     def runInteraction(self, requestId: Any, params: dict[str, Any]) -> None:
         self.loadModel(params, saveSnapshot=False)
-        self.system.smallSignal.analyze(self.getOperatingPoint())
+        operatingPoint = self.getOperatingPoint()
+        started = perf_counter()
+        self.status("interaction", "small-signal model, then modal interaction analysis")
+        self.system.smallSignal.analyze(operatingPoint)
         self.runInteractionAnalysis(params)
+        self.status("interaction", f"finished ({perf_counter() - started:.2f} s); saving the result")
         snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
         self.outputJsonFactory.writeResponse(requestId, {
             "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
@@ -351,11 +474,8 @@ class CLI:
         The response is sent after the RMS run. The correction follows, with its descriptor
         in an ``rms.corrected`` event; a stop or any new request ends it.
         """
-        def status(message: str) -> None:
-            print(f"[rms] {message}", file=sys.stderr, flush=True)
-
         self.loadModel(params, saveSnapshot=False)
-        operatingPoint = self.getOperatingPoint()
+        operatingPoint = self.getOperatingPoint(("emt", "linearization", "powerflow", "rms"))
         solverSettings = {}
         if params.get("maxStep_s") is not None:
             maxStep_s = float(params["maxStep_s"])
@@ -364,10 +484,7 @@ class CLI:
             solverSettings["max_step"] = maxStep_s
         time_s = self.outputTime()
         factory = self.system.outputJsonFactory
-        status("compiling the RMS model (first run of a model only)")
-        started = perf_counter()
-        self.system.rlGrid.rms
-        status(f"RMS model ready ({perf_counter() - started:.1f} s); simulating")
+        self.status("rms", f"simulating {time_s[0]:g} to {time_s[-1]:g} s, {time_s.size} samples")
         # The extension replaces its RMS result with a live one when the run starts.
         self.sentDescriptorParts.pop("rmsSimulation", None)
         factory.beginSimulation(requestId, kind="rms")
@@ -387,7 +504,7 @@ class CLI:
         cutoff_Hz = float(params.get("cutoff_Hz") or 1000.0)
         if params.get("correction") and not cutoff_Hz > 0:
             raise ValueError("cutoff_Hz must be positive")
-        status(f"simulation finished ({rms['simulationTime_s']:.1f} s); saving the result")
+        self.status("rms", f"simulation finished ({rms['simulationTime_s']:.1f} s); saving the result")
         self.system.outputMatFactory.latestRMSResult = rms
         self.system.outputMatFactory.latestRMSCorrected = None
         factory.latestRMS = factory.serializeRMS(rms)
@@ -400,20 +517,20 @@ class CLI:
         if not self.correcting:
             return
         try:
-            status("computing the RMS+Δ correction in the background (a new run ends it)")
+            self.status("rms", "computing the RMS+Δ correction in the background (a new run ends it)")
             corrected = self.system.correctRMS(
-                rms, cutoff_Hz=cutoff_Hz, progress=lambda message: status(f"RMS+Δ: {message}"))
-            status(f"RMS+Δ finished ({corrected['simulationTime_s']:.1f} s); saving the result")
+                rms, cutoff_Hz=cutoff_Hz, progress=lambda message: self.status("rms", f"RMS+Δ: {message}"))
+            self.status("rms", f"RMS+Δ finished ({corrected['simulationTime_s']:.1f} s); saving the result")
             self.system.outputMatFactory.latestRMSCorrected = corrected
             factory.latestRMS = factory.serializeRMS(rms, corrected)
             _, descriptor = self.system.outputMatFactory.saveSnapshot()
             self.outputJsonFactory.writeEvent(
                 "rms.corrected", requestId, descriptor=self.responseDescriptor(descriptor))
-            status("RMS+Δ done")
+            self.status("rms", "RMS+Δ done")
         except InterruptedError:
-            status("RMS+Δ correction stopped; the RMS result is kept")
+            self.status("rms", "RMS+Δ correction stopped; the RMS result is kept")
         except Exception as error:  # the request was already answered
-            status(f"RMS+Δ correction failed: {error}")
+            self.status("rms", f"RMS+Δ correction failed: {error}")
         finally:
             self.correcting = False
             System.stopRequest.clear()

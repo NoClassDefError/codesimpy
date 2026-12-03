@@ -142,10 +142,15 @@ def cseJacobian(
     )
     replacements = defined + replacements
     gradients: dict[sp.Symbol, sp.Matrix] = {}
+    columnOf = {variable: column for column, variable in enumerate(variables)}
 
     def gradient(expression: sp.Expr) -> sp.Matrix:
-        row = sp.Matrix([[sp.diff(expression, variable) for variable in variables]])
-        for intermediate in expression.free_symbols & gradients.keys():
+        # Large systems are sparse: only the variables present have a derivative.
+        present = expression.free_symbols
+        row = sp.zeros(1, len(variables))
+        for variable in present & columnOf.keys():
+            row[0, columnOf[variable]] = sp.diff(expression, variable)
+        for intermediate in present & gradients.keys():
             row += sp.diff(expression, intermediate) * gradients[intermediate]
         return row
 

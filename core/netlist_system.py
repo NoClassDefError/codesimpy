@@ -1138,16 +1138,8 @@ class NetlistSystem(System):
         currentDevices = [None if not items else items[0] if len(items) == 1 else items for items in currentDevices]
         devices.update({"Vdev": voltageDevices, "Idev": currentDevices})
         network = {"A": incidence, "R": branchR, "L": branchL, "busNames": busNames}
-        try:
-            super().__init__(cls.__name__, network, devices,
-                             {"Vbase": vbase, "Sbase": sbase, "frequency_Hz": p["frequency_Hz"]}, references)
-        except ValueError as error:
-            # RLGrid cannot reduce a bus ("bus a, b: ..."): report it at a card on that bus.
-            buses = str(error).split(":")[0].removeprefix("bus ").split(", ")
-            card = next((element for element in cls._elements
-                         if element["kind"] != "c" and element["nodes"][0] in buses), None)
-            location = (card["file"], card["line"]) if card else (cls._filename, 1)
-            raise SyntaxError(str(error), (*location, 0, None)) from None
+        super().__init__(cls.__name__, network, devices,
+                         {"Vbase": vbase, "Sbase": sbase, "frequency_Hz": p["frequency_Hz"]}, references)
         self.solverSettings = {
             "method": _METHODS[cls._options.get("method", "dop853")],
             "max_step": p.get("maxStep_s", 0.1 / wBase),
@@ -1227,6 +1219,18 @@ class NetlistSystem(System):
             self.eventDirection = cls._meas["direction"]
             self.eventStartTime_s = (0.0 if cls._meas["from"] is None
                                      else float(eval(cls._codes[cls._meas["from"]][0], env)))
+
+    def compile(self, progress: Any = None, **settings: Any) -> bool:
+        """``System.compile``; a bus that cannot be reduced is reported at a card on that bus."""
+        try:
+            return super().compile(progress, **settings)
+        except ValueError as error:
+            cls = type(self)
+            buses = str(error).split(":")[0].removeprefix("bus ").split(", ")
+            card = next((element for element in cls._elements
+                         if element["kind"] != "c" and element["nodes"][0] in buses), None)
+            location = (card["file"], card["line"]) if card else (cls._filename, 1)
+            raise SyntaxError(str(error), (*location, 0, None)) from None
 
     def calculateSignals(self, time_s: Any, state: Any, networkSignals: dict[str, Any]):
         """``System.calculateSignals`` plus ``measureSeries``: the series of the post-run ``.meas``

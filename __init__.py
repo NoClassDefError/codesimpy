@@ -1,5 +1,10 @@
 """Python implementation of CodeSim."""
 
+import os
+
+# One OpenBLAS thread. Read when NumPy/SciPy load their OpenBLAS, so set before importing them.
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
 from .core import (
     Device,
     NetlistSystem,

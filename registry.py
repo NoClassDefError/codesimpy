@@ -273,6 +273,8 @@ class Registry:
                 label=meta.label if meta else name,
                 category=meta.category if meta else "",
                 description=meta.description if meta else (inspect.getdoc(systemClass) or "").split("\n")[0],
+                # A built-in netlist: the frontend draws it from its .cir file.
+                file=getattr(systemClass, "_filename", ""),
             ))
         if workspace is None:
             return registry

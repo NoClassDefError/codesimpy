@@ -790,7 +790,18 @@ Cards CodeSim does not run are **skipped with a warning** shown in VS Code: `.ac
 A bus takes at most one voltage-port device (a `C` counts as one) and any number of current-port devices. A bus without a voltage port is removed exactly ({ref}`guide-reduction`); `V(n)`, `P(n)` and `I(...)` still work on it. Errors name the file and line.
 
 (guide-reduction)=
-**Buses without a voltage port.** Connected buses without a voltage device (with or without current devices) form a cluster. `RLGrid.localDAEreduction` writes the cluster as the DAE $\bm E\,\dot{\bm x}=\bm f(\bm x,\bm y)$, $\bm 0=\bm g(\bm x,\bm y)$: states $\bm x$ are the device states and the branch currents, $\bm y$ the bus voltages, $\bm g$ the KCL of the cluster buses. It differentiates the KCL combinations free of $\bm y$, solves the result for $\bm y$ and removes one branch current per such combination. The reduction is exact; it raises an error when the equations are not linear in $\bm y$ (for example `GFL_C_F_L`, whose PLL and LVRT depend nonlinearly on the terminal voltage: give its bus a `C`) or when a current device has no branch to a voltage source. Every reduced bus is reported with a warning (shown in VS Code when the system loads) listing the removed states.
+**Buses without a voltage port.** Connected buses without a voltage device (with or without current devices) form a cluster. `RLGrid.localDAEreduction` writes the cluster as the DAE $\bm E\,\dot{\bm x}=\bm f(\bm x,\bm y)$, $\bm 0=\bm g(\bm x,\bm y)$: states $\bm x$ are the device states and the branch currents, $\bm y$ the bus voltages, $\bm g$ the KCL of the cluster buses. It differentiates the KCL combinations free of $\bm y$, solves the result for $\bm y$ and removes one branch current per such combination. The reduction is exact; it raises an error when the equations are not linear in $\bm y$ (for example `GFL_C_F_L`, whose PLL and LVRT depend nonlinearly on the terminal voltage: give its bus a `C`) or when a current device has no branch to a voltage source. Every reduced bus is reported with a warning (shown in VS Code when the system is compiled) listing the removed states.
+
+**Stages.** A system goes through four stages; each one builds what it needs from the previous ones:
+
+| Stage | What happens | VS Code |
+|---|---|---|
+| Load | Topology and diagram only. A `.cir` file is drawn by the extension while it is edited, without Python | select a system, edit a `.cir` |
+| Compile | `system.compile()`: bus reduction, EMT equations, their Jacobian, the power-flow equations with their Jacobians, and the RMS model. `progress=print` reports every step; `stages=("emt",)` builds only a part | cube button |
+| Power flow | Newton-type solve with the analytic network Jacobian and the symbolic device Jacobians; the solution is kept and starts the operating point | lightning button |
+| Analyses | The operating point uses the symbolic Jacobian; EMT and RMS runs use it with `Radau`, `BDF` and `LSODA` (explicit methods use none) | Signals panel |
+
+`system.initialize()`, `simulate()` and the other methods compile what is missing. A new parameter value is only substituted into the compiled functions. A new structure (buses, branches, devices, `L` becoming zero or nonzero, or the `Sb`/`Vb` of a device) is compiled again. A parameter that `getPowerFlowEquations` cannot take as a symbol (`int(p)`, `np.cos(p)`: use `sp.cos`) rebuilds only the power-flow equations of that device. Do not compare a parameter there (`p == 1`) without `int(...)`: a comparison with a symbol is silently false.
 
 **User components.** Mark a component with `@device` so a netlist can use it by name (load its file with `.hdl` if it is not in the workspace):
 

@@ -33,7 +33,28 @@ class OutputMatFactory:
         self.layout: Any = None  # topology layout of the viewer (layout.save)
         self._restoreChecked = False  # the snapshot file was read once (saveSnapshot)
 
-    def saveSnapshot(self, simulation: dict[str, Any] | None = None, *, layout: Any = None):
+    def loadTopology(self):
+        """[snapshot] The snapshot file name and the descriptor to draw the system; nothing is written.
+
+        A system that is not compiled yet gets its topology and saved layout only: no power
+        flow and no results of a previous session (:meth:`saveSnapshot` restores those).
+        """
+        modelName = re.sub(r'[<>:"/\\|?*]', "-", self.system.name)
+        snapshotFile = self.outputDirectory / f"{modelName}-snapshot.mat"
+        compiled = "_modelEntry" in self.system.rlGrid.__dict__
+        if self.layout is None and snapshotFile.exists():
+            try:
+                self.layout = self.loadMat(snapshotFile, ("layout",)).get("layout")
+            except Exception:  # unreadable or from another version
+                pass
+        descriptor = self.system.outputJsonFactory.getDescriptor(
+            self.latestSimulation if compiled else None,
+            powerFlow=self.system.outputJsonFactory._powerFlowCache is not None)
+        if self.layout is not None:
+            descriptor["layout"] = self.layout
+        return snapshotFile, descriptor
+
+    def saveSnapshot(self, simulation: dict[str, Any] | None = None, *, layout: Any = None, powerFlow: bool = True):
         """[snapshot] Write the raw results to ``<model>-snapshot.mat``; return it and the descriptor.
 
         The file is a compressed MATLAB v7.3 data log (:meth:`saveMat`) of the raw results,
@@ -45,6 +66,7 @@ class OutputMatFactory:
 
         The first save of a model restores the results of a previous session from the file
         when the parameters are unchanged (the layout always), so they are shown again.
+        ``powerFlow=False`` leaves a power flow that was not solved yet out of the descriptor.
         """
         modelName = re.sub(r'[<>:"/\\|?*]', "-", self.system.name)
         snapshotFile = self.outputDirectory / f"{modelName}-snapshot.mat"
@@ -108,8 +130,10 @@ class OutputMatFactory:
         if self.layout is not None:
             variables["layout"] = self.layout
         self.saveMat(snapshotFile, variables)
+        if layout is not None:
+            return snapshotFile, None  # only the layout changed: the frontend has the rest
 
-        descriptor = self.system.outputJsonFactory.getDescriptor(self.latestSimulation)
+        descriptor = self.system.outputJsonFactory.getDescriptor(self.latestSimulation, powerFlow=powerFlow)
         if self.layout is not None:
             descriptor["layout"] = self.layout
         return snapshotFile, descriptor
@@ -258,9 +282,10 @@ class OutputMatFactory:
         return path
 
     @staticmethod
-    def loadMat(path: str | Path) -> dict[str, Any]:
+    def loadMat(path: str | Path, names: tuple[str, ...] | None = None) -> dict[str, Any]:
         """[snapshot] Read a file written by :meth:`saveMat` back into the original values
-        (arrays with their shape and dtype, using the ``codesim_*`` attributes)."""
+        (arrays with their shape and dtype, using the ``codesim_*`` attributes);
+        ``names``: only these variables."""
         with h5py.File(path, "r") as file:
 
             def read(node) -> Any:
@@ -303,5 +328,5 @@ class OutputMatFactory:
             return {
                 (file[name].attrs["codesim_key"].decode("utf-8") if "codesim_key" in file[name].attrs else name):
                     read(file[name])
-                for name in file if name != "#refs#"
+                for name in file if name != "#refs#" and (names is None or name in names)
             }

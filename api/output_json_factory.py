@@ -175,8 +175,8 @@ class OutputJsonFactory:
             for name in self.editableParameterNames()
         }
 
-    def getDescriptor(self, simulation: dict[str, Any] | None = None) -> dict[str, Any]:
-        """[snapshot] Build the complete frontend descriptor in memory."""
+    def getDescriptor(self, simulation: dict[str, Any] | None = None, *, powerFlow: bool = True) -> dict[str, Any]:
+        """[snapshot] Build the frontend descriptor in memory (``powerFlow=False``: without solving it)."""
         simulation = simulation or {}
         analysis = self.system.smallSignal.latestAnalysis
         if analysis and analysis is not self._serializedAnalysis:
@@ -256,7 +256,7 @@ class OutputJsonFactory:
             "smallSignal": self.latestSmallSignal,
             "interactionAnalysis": self.latestInteractionAnalysis,
             "rmsSimulation": self.latestRMS,
-            "powerFlow": self.serializePowerFlow(),
+            "powerFlow": self.serializePowerFlow() if powerFlow else {"available": False},
         }
 
     def serializePowerFlow(self) -> dict[str, Any]:
@@ -647,28 +647,33 @@ class OutputJsonFactory:
             ("reactivePower", "Q", "pu", "component"),
             ("busVoltageAngleDeg", "theta", "deg", "component"),
         )
+        # Retained buses and network branches, then the buses and branches reduced by
+        # RLGrid.localDAEreduction (they have no voltage device but are drawn all the same).
+        sources = [(values, busNames)]
+        if "reduced" in values:
+            sources.append((values["reduced"], list(values["reduced"]["busNames"])))
         for field, label, unit, ownerKind in plotDefinitions:
-            if field not in values:
-                continue
-            matrix = np.asarray(values[field])
-            if matrix.ndim == 1:
-                matrix = matrix[:, None]
-            if matrix.shape[0] != time.size and matrix.shape[1] == time.size:
-                matrix = matrix.T
-            for column in range(matrix.shape[1]):
-                if ownerKind == "connection":
-                    owner, ownerName = f"branch-{column + 1}", f"Branch {column + 1}"
-                elif ownerKind == "system":
-                    owner, ownerName = systemId, self.system.name
-                elif column < len(busNames) and busNames[column] in originalNames:
-                    ownerName = busNames[column]
-                    owner = busIds[originalNames.index(ownerName)]
-                else:
+            for source, names in sources:
+                if field not in source:
                     continue
-                signals.append(self.makeSignal(
-                    owner, ownerKind, 
-                    f"{label}-{ownerName}", unit, time, matrix[:, column],
-                ))
+                matrix = np.asarray(source[field])
+                if matrix.ndim == 1:
+                    matrix = matrix[:, None]
+                if matrix.shape[0] != time.size and matrix.shape[1] == time.size:
+                    matrix = matrix.T
+                lineColumns = np.atleast_1d(source.get("lineColumns", range(matrix.shape[1]))).astype(int).ravel()
+                for column in range(matrix.shape[1]):
+                    if ownerKind == "connection":
+                        number = lineColumns[column] + 1
+                        owner, ownerName = f"branch-{number}", f"Branch {number}"
+                    elif column < len(names) and names[column] in originalNames:
+                        ownerName = names[column]
+                        owner = busIds[originalNames.index(ownerName)]
+                    else:
+                        continue
+                    signals.append(self.makeSignal(
+                        owner, ownerKind, f"{label}-{ownerName}", unit, time, matrix[:, column],
+                    ))
         for name, series in values.get("probes", {}).items():  # netlist .probe outputs
             signals.append(self.makeSignal(systemId, "system", str(name), "", time, series))
         for deviceName, deviceSignals in values.get("devices", {}).items():  # Device.calculateSignals

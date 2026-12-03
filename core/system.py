@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from abc import ABC
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import threading
+import warnings
 from time import perf_counter
 from typing import Any
 
@@ -92,11 +93,73 @@ class System(ABC):
             return entries
         return np.asarray([entry(time_s) if callable(entry) else entry for entry in entries], dtype=float)
 
+    def compile(
+        self, progress: Any = None, *,
+        stages: Iterable[str] = ("emt", "linearization", "powerflow", "rms"),
+    ) -> bool:
+        """Build the symbolic model; False if every requested stage was built before.
+
+        Constructing a system only sets up its topology. Stages: ``"emt"`` (bus reduction,
+        EMT equations; reduction warnings and errors appear here), ``"linearization"`` (EMT
+        Jacobian, also of the operating point), ``"powerflow"`` (device power-flow equations
+        and Jacobians) and ``"rms"``. The other methods build what they need. Parameter values
+        are only substituted: a system of the same structure reuses the built model.
+        ``progress(message)`` is called with every step; an exception it raises ends the build.
+        """
+        grid, stages = self.rlGrid, tuple(stages)
+        unknown = set(stages) - {"emt", "linearization", "powerflow", "rms"}
+        if unknown:
+            raise ValueError(f"unknown compile stage(s): {', '.join(sorted(unknown))}")
+        previous, built = grid.progress, False
+        steps = (("emt", "bus reduction and EMT equations"), ("linearization", "linearization of the EMT equations"),
+                 ("powerflow", "power-flow equations and their linearization"), ("rms", "RMS model"))
+        if progress is not None:
+            grid.progress = progress
+        try:
+            for number, (stage, title) in enumerate(steps, 1):
+                if stage not in stages:
+                    continue
+                started = perf_counter()
+                if stage == "emt":
+                    ready = "_modelEntry" in grid.__dict__
+                elif stage == "linearization":
+                    ready = "AFunction" in grid._modelEntry
+                elif stage == "powerflow":
+                    ready = False  # looks up every device; nothing to build for a known device
+                else:
+                    ready = "rms" in grid._modelEntry
+                if ready:
+                    continue
+                grid.progress(f"step {number}/4: {title}")
+                try:
+                    if stage == "emt":
+                        grid._modelEntry
+                    elif stage == "linearization":
+                        grid.A_core
+                    elif stage == "powerflow":
+                        grid.solvePowerFlow(self.getReference(0.0), buildOnly=True)
+                    else:
+                        grid.rms
+                except InterruptedError:
+                    raise
+                except Exception as error:
+                    # The EMT equations are needed by everything, the other stages are not.
+                    if stage == "emt":
+                        raise
+                    warnings.warn(f"{self.name}: {title} could not be built: {error}", stacklevel=2)
+                    continue
+                built = built or stage != "powerflow"
+                grid.progress(f"step {number}/4 done ({perf_counter() - started:.2f} s)")
+        finally:
+            grid.progress = previous
+        return built
+
     def initialize(
         self, time_s: float = 0.0, *, Reference: Any = None,
         ResidualTolerance: float = 1e-4,
     ) -> dict[str, Any]:
         reference = self.getReference(time_s) if Reference is None else np.asarray(Reference, dtype=float)
+        self.compile(stages=("emt",))
         self.rlGrid.refreshParameters()
         state, info = self.rlGrid.getOperatingPoints(reference)
         if info["exitflag"] <= 0 or info["residualInfNorm"] >= ResidualTolerance or not np.isfinite(state).all():
@@ -338,6 +401,21 @@ class System(ABC):
             & (boundaries <= time_s[-1])
         ]
         nextOutput = 1
+        # Implicit methods use the symbolic linearization instead of finite differences.
+        if (str(solverSettings.get("method", "RK45")).upper() in ("RADAU", "BDF", "LSODA")
+                and "jac" not in solverSettings):
+            try:
+                linearization = self.rlGrid.A_core
+            except ValueError:  # unresolved derivative of a user device
+                linearization = None
+            if linearization is not None:
+                # A_core is the Jacobian of f_init: f with the branch rows in the rotating frame,
+                # i.e. without a constant rotation of the branch currents.
+                branches = self.rlGrid.branchStateCount
+                rotation = np.zeros((initialState.size, initialState.size))
+                rotation[:branches, :branches] = np.kron(np.eye(branches // 2), [[0, -1], [1, 0]])
+                solverSettings = {**solverSettings, "jac": lambda t, value: wBase * (np.asarray(
+                    linearization(value, self.getReference(t, references)), dtype=float) + rotation)}
 
         for boundary in boundaries:
             if self.stopRequest.is_set():
@@ -574,6 +652,21 @@ class System(ABC):
 
         settings = dict(self.rmsSolverSettings)
         settings.update(SolverSettings or {})
+
+        def jacobian(t, xd):
+            # Slow rows of the linearization with the fast states eliminated.
+            reference = np.asarray(self.getReference(t, references), dtype=float)
+            z = solveAlgebraic(t, xd, reference)
+            inputs = [*xd.tolist(), *reference.tolist()]
+            linear = rms["N"] @ np.array(rms["Y"](*z.tolist(), *inputs)[:outputs], dtype=float)
+            fast = np.array(rms["X"](*linear[branches:].tolist(), *z[implicit:].tolist(), *inputs)[d.size:], dtype=float)
+            value = np.empty(x0.size)
+            value[d], value[:branches], value[fastDevices] = xd, linear[:branches], fast
+            A = rms["A"](value, reference)
+            return wBase * (A[np.ix_(d, d)] - A[np.ix_(d, a)] @ np.linalg.solve(A[np.ix_(a, a)], A[np.ix_(a, d)]))
+
+        if str(settings["method"]).upper() in ("RADAU", "BDF", "LSODA"):
+            settings.setdefault("jac", jacobian)
         breakpoints = np.unique(np.asarray(Breakpoints_s, dtype=float).reshape(-1))
         boundaries = np.r_[time_s[0], breakpoints[(breakpoints > time_s[0]) & (breakpoints < time_s[-1])], time_s[-1]]
         streaming = self.outputJsonFactory.streaming
@@ -858,6 +951,23 @@ class System(ABC):
         if reference is None:
             reference = next((i for i, device in enumerate(grid.Vdev) if type(device).__name__ == "Infbus"), 0)
         signals = self.busSignals(networkSignals, np.arange(grid.n), reference)
+        # Branch (column of network["A"]) of each lineCurrentMagnitude column, then the same
+        # outputs for the buses and branches reduced by RLGrid.localDAEreduction.
+        signals["lineColumns"] = list(grid.networkColumns)
+        if grid.floatingNodes:
+            floatingVoltage = networkSignals["floatingVoltage"]
+            floatingBranch = networkSignals["floatingBranchCurrent"]
+            incidence = grid.pfA[grid.n:, grid.b:]
+            power = floatingVoltage * np.conj(floatingBranch @ incidence.T)
+            signals["reduced"] = {
+                "busNames": [str(self.network["busNames"][node]) for node in grid.floatingNodes],
+                "busVoltageMagnitude": np.abs(floatingVoltage),
+                "busVoltageAngleDeg": np.rad2deg(np.angle(
+                    floatingVoltage / networkSignals["busVoltage"][:, [reference]])),
+                "activePower": power.real, "reactivePower": power.imag,
+                "lineCurrentMagnitude": np.abs(floatingBranch),
+                "lineColumns": list(grid.floatingColumns),
+            }
         # Port inputs per power-flow node: bus voltages (retained, then reduced buses)
         # for current-port devices, voltage-device currents for voltage-port devices.
         voltage = np.hstack((networkSignals["busVoltage"], networkSignals["floatingVoltage"]))

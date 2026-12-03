@@ -13,9 +13,12 @@ import sympy as sp
 from scipy.linalg import eig
 from scipy.optimize import least_squares, root
 
+from .device import Device
 from .symbolic import cseJacobian, expandCse, lambdifyCse, pruneReplacements, splitColumns
 
 # Symbolic models keyed by RLGrid._structureKey(); oldest entries are evicted first.
+# Power-flow functions per device structure: [(fixed parameter values, (equations, Jacobian))].
+_POWER_FLOW_CACHE: dict[tuple, list[tuple[dict[str, Any], tuple[Any, Any]]]] = {}
 _MODEL_CACHE: "OrderedDict[tuple, dict[str, Any]]" = OrderedDict()
 _MODEL_CACHE_SIZE = 8
 
@@ -132,6 +135,7 @@ class RLGrid:
                 "label": ", ".join(names[node] for node in nodes),
             })
         self._fullIncidence = A
+        self.networkColumns = networkColumns
         self.floatingNodes = [node for cluster in self.clusters for node in cluster["nodes"]]
         self.floatingColumns = [column for cluster in self.clusters for column in cluster["columns"]]
 
@@ -209,15 +213,15 @@ class RLGrid:
             for device in self.Vdev + self.Idev + [device for device, _ in self.attached]
             for i in sorted(set(device.thetaIndices) | set(device.angleIndices))
         ], dtype=int)
+        self.progress = lambda message: None  # called with each step of a symbolic build
+        self._powerFlowSolution: tuple[Any, np.ndarray, dict[str, Any]] | None = None
         self.y: list[sp.Symbol] = []
         self.vnsym: tuple[sp.Symbol, ...] = ()
 
         # 8. Symbolic model (built once per structure, see _structureKey).
         self.refreshParameters(rebuild=True)
-        # Built on first use (see __getattr__), so loading a model stays fast. Clusters are
-        # reduced now: the reduction reports warnings and rejects irreducible networks.
-        if self.clusters:
-            self._buildSymbolicModel()
+        # Built on first use (see __getattr__) or by System.compile, so loading a model stays
+        # fast. The cluster reduction reports its warnings and errors then.
 
     #: Attributes set by :meth:`_buildSymbolicModel`; reading one builds the model.
     _SYMBOLIC_ATTRIBUTES = frozenset({
@@ -297,6 +301,7 @@ class RLGrid:
         fullA = self._fullIncidence
         for cluster in self.clusters:
             nodes, columns = cluster["nodes"], cluster["columns"]
+            self.progress(f"reducing bus {cluster['label']} ({len(nodes)} bus(es), {len(columns)} branch(es))")
             # Voltage of every node the cluster touches: unknown symbols on its own nodes,
             # vn on retained nodes, zero for a missing branch end.
             voltageSymbols = [sp.Dummy(f"v{axis}_{node}", real=True) for node in nodes for axis in "ab"]
@@ -446,39 +451,94 @@ class RLGrid:
             raise ValueError(f"{label}: the descriptor matrix E is singular")
         randomPoint = np.random.default_rng(1)  # structural rank tests at random values
 
+        # The equations of a network are sparse: only the symbols present in an equation are
+        # differentiated, matrices are stored as one {column: nonzero entry} dict per row.
+        def sparseJacobian(expressions: Iterable[Any], variables: list[sp.Symbol]) -> list[dict[int, sp.Expr]]:
+            columnOf = {symbol: column for column, symbol in enumerate(variables)}
+            rows = []
+            for expression in map(sp.sympify, expressions):
+                present = sorted(columnOf[symbol] for symbol in expression.free_symbols & columnOf.keys())
+                derivatives = {column: sp.diff(expression, variables[column]) for column in present}
+                rows.append({column: entry for column, entry in derivatives.items() if entry != 0})
+            return rows
+
         # 1. Split the constraints by index. Index 1: the rows of g that contain y (a set of
         #    independent rows of dg/dy); they determine y directly. Index 2: the combinations
-        #    w g with w dg/dy = 0; they are free of y and constrain the states only.
-        dgdy = g.jacobian(y)
-        _, index1Rows = dgdy.T.rref(simplify=True)
-        index2Combinations = [vector.T for vector in dgdy.T.nullspace(simplify=True)]
-        constraints = [sp.expand((w * g)[0]) for w in index2Combinations]  # 0 = w g(x)
-        if any(set(y) & sp.sympify(item).free_symbols for item in constraints):
+        #    w g with w dg/dy = 0; they are free of y and constrain the states only. A row
+        #    without y is such a combination itself; the other rows are split block by block
+        #    (a block: rows connected through common y).
+        dgdy = sparseJacobian(g, y)
+        index1Rows: list[int] = []
+        index2Combinations = {row: {row: sp.S.One} for row in range(g.rows) if not dgdy[row]}
+        rowsOfColumn: dict[int, list[int]] = {}
+        for row, entries in enumerate(dgdy):
+            for column in entries:
+                rowsOfColumn.setdefault(column, []).append(row)
+        seen = set(index2Combinations)
+        for start in range(g.rows):
+            if start in seen:
+                continue
+            block, frontier = [], [start]
+            seen.add(start)
+            while frontier:
+                row = frontier.pop()
+                block.append(row)
+                for other in {other for column in dgdy[row] for other in rowsOfColumn[column]} - seen:
+                    seen.add(other)
+                    frontier.append(other)
+            block.sort()
+            columns = sorted({column for row in block for column in dgdy[row]})
+            echelon, pivots = sp.Matrix(len(columns), len(block), lambda c, r: dgdy[block[r]].get(
+                columns[c], sp.S.Zero)).rref(simplify=True)
+            index1Rows += [block[pivot] for pivot in pivots]
+            for free in set(range(len(block))) - set(pivots):
+                index2Combinations[block[free]] = {block[free]: sp.S.One, **{
+                    block[pivot]: -echelon[k, free] for k, pivot in enumerate(pivots) if echelon[k, free] != 0}}
+        index2Rows = sorted(index2Combinations)
+        constraints = [sp.expand(sp.Add(*[w * g[row] for row, w in index2Combinations[index2].items()]))
+                       for index2 in index2Rows]  # 0 = w g(x)
+        if any(set(y) & item.free_symbols for item in constraints):
             raise ValueError(f"{label}: a constraint combination still depends on the algebraic unknowns")
 
         # 2. Equations for y: the index-1 rows, and the time derivative of each index-2
         #    constraint, d(w g)/dt = w (dg/dx) E^-1 f(x, y) = 0, which contains y through f.
-        dgdx = g.jacobian(x) if x else sp.zeros(g.rows, 0)
+        #    Equation k belongs to row k of g, so a symmetric network gives a symmetric M.
+        dgdx = sparseJacobian(g, x)
         dxdt = sp.Matrix(len(x), 1, [f[i] / E[i] for i in range(len(x))])
-        yEquations = sp.Matrix([g[i] for i in index1Rows] + [(w * dgdx * dxdt)[0] for w in index2Combinations])
+        yEquations: list[sp.Expr] = [sp.S.Zero] * g.rows
+        for row in index1Rows:
+            yEquations[row] = g[row]
+        for index2 in index2Rows:
+            gradient: dict[int, list[sp.Expr]] = {}
+            for row, w in index2Combinations[index2].items():
+                for column, entry in dgdx[row].items():
+                    gradient.setdefault(column, []).append(w * entry)
+            yEquations[index2] = sp.Add(*[sp.Add(*terms) * dxdt[column] for column, terms in gradient.items()])
 
         # 3. Closed form only if they are linear in y: M y + b = 0. Nonlinear -> error (no DAE
         #    is solved). M must be nonsingular (checked at random values of its symbols).
-        M = yEquations.jacobian(y)
-        if set(y) & M.free_symbols:
+        M = sparseJacobian(yEquations, y)
+        entries = [(row, column, entry) for row in range(len(y)) for column, entry in M[row].items()]
+        symbols = sorted(set().union(*(entry.free_symbols for _, _, entry in entries)), key=str)
+        if set(y) & set(symbols):
             nonlinear = [str(x[i]) for i in range(len(x)) if set(y) & f[i:i + 1, :].jacobian(y).free_symbols]
             raise ValueError(
                 f"{label}: the DAE cannot be reduced to an ODE, its equations are nonlinear in the "
                 f"algebraic unknowns (rows of {', '.join(nonlinear) or 'the constraints'}); "
                 "for a bus: add a C or a voltage device")
-        b = yEquations.xreplace({symbol: 0 for symbol in y})
-        symbols = sorted(M.free_symbols, key=str)
-        numericM = sp.lambdify(symbols, M, "numpy", cse=True)
+        yZero = {symbol: sp.S.Zero for symbol in y}
+        b = [equation.xreplace(yZero) for equation in yEquations]
+        numericM = sp.lambdify(symbols, [entry for _, _, entry in entries], "numpy", cse=True)
+        samples = []
         with np.errstate(all="ignore"):
-            samples = [np.asarray(numericM(*randomPoint.uniform(0.5, 1.5, len(symbols))), dtype=float)
-                       for _ in range(5)]
-        conditions = [np.linalg.cond(sample) for sample in samples if np.isfinite(sample).all()]
-        if conditions and min(conditions) >= 1e10:
+            for _ in range(5):
+                sample = np.zeros((len(y), len(y)))
+                values = numericM(*randomPoint.uniform(0.5, 1.5, len(symbols)))
+                for (row, column, _), value in zip(entries, values):
+                    sample[row, column] = value
+                if np.isfinite(sample).all():
+                    samples.append(sample)
+        if samples and min(np.linalg.cond(sample) for sample in samples) >= 1e10:
             raise ValueError(f"{label}: the reduced equations are singular, the algebraic unknowns are not "
                              "determined (for a bus: add a C or a voltage device)")
 
@@ -491,44 +551,59 @@ class RLGrid:
                 f"{len(eliminate)} state(s) to eliminate (for a bus: a current device needs a branch "
                 "to a voltage source, or add a C)")
         if eliminate:
-            coefficients = sp.Matrix(constraints).jacobian(eliminate)
-            if set(eliminate) & coefficients.free_symbols:
+            coefficients = sparseJacobian(constraints, eliminate)
+            symbols = sorted(set().union(*(entry.free_symbols for row in coefficients for entry in row.values())), key=str)
+            if set(eliminate) & set(symbols):
                 raise ValueError(f"{label}: the constraints are not linear in the eliminated states")
-            # Pick constraint rows whose coefficients are independent (rank at random values).
-            rows: list[int] = []
-            for row in range(coefficients.rows):
-                selected = coefficients[rows + [row], :]
-                symbols = sorted(selected.free_symbols, key=str)
-                values = dict(zip(symbols, randomPoint.uniform(0.5, 1.5, len(symbols))))
-                if np.linalg.matrix_rank(np.asarray(selected.xreplace(values).evalf(), dtype=float), tol=1e-9) == len(rows) + 1:
-                    rows.append(row)
-                if len(rows) == len(eliminate):
-                    break
-            if len(rows) < len(eliminate):
+            # The coefficients must be independent (rank at random values).
+            values = dict(zip(symbols, randomPoint.uniform(0.5, 1.5, len(symbols))))
+            sample = np.zeros((len(eliminate), len(eliminate)))
+            for row, rowEntries in enumerate(coefficients):
+                for column, entry in rowEntries.items():
+                    sample[row, column] = float(entry.xreplace(values).evalf())
+            if np.linalg.matrix_rank(sample, tol=1e-9) < len(eliminate):
                 raise ValueError(f"{label}: the states {', '.join(map(str, eliminate))} "
                                  "cannot be solved from the constraints")
-            # Linear: constraint = coefficients * eliminate + rest, so eliminate -= coefficients^-1 constraint.
-            solution = sp.Matrix(eliminate) - coefficients[rows, :].LUsolve(sp.Matrix([constraints[row] for row in rows]))
+            # Linear: constraint = coefficients * eliminate + rest.
+            eliminateZero = {symbol: sp.S.Zero for symbol in eliminate}
+            rest = [-item.xreplace(eliminateZero) for item in constraints]
+            solution = RLGrid._sparseSolve(coefficients, rest, sample, lambda item: item)
+            if solution is None:
+                raise ValueError(f"{label}: the states {', '.join(map(str, eliminate))} "
+                                 "cannot be solved from the constraints")
             stateMap = dict(zip(eliminate, solution))
 
-        # 5. Solve M y = -b on placeholder symbols for the nonzero entries of M and b. The
-        #    entries can be large (they contain device equations), so they are not substituted
-        #    into y: definitions lists placeholders, then y, each defined from earlier symbols.
+        # 5. Solve M y = -b on placeholder symbols. The entries can be large (they contain device
+        #    equations), so they are not substituted into y: definitions lists placeholders,
+        #    intermediate results of the elimination, then y, each defined from earlier symbols.
         definitions: list[tuple[sp.Symbol, sp.Expr]] = []
-        placeholderM, placeholderB = sp.zeros(len(y), len(y)), sp.zeros(len(y), 1)
-        for i in range(len(y)):
-            if b[i] != 0:
-                placeholderB[i] = sp.Dummy(f"e{i}", real=True)
-                definitions.append((placeholderB[i], b[i].xreplace(stateMap)))
-            for j in range(len(y)):
-                if M[i, j] != 0:
-                    placeholderM[i, j] = sp.Dummy(f"J{i}{j}", real=True)
-                    definitions.append((placeholderM[i, j], M[i, j].xreplace(stateMap)))
-        if (set(y) | set(stateMap)) & set().union(*(item.free_symbols for _, item in definitions)):
+        placeholders: dict[sp.Expr, sp.Symbol] = {}  # equal expressions share one placeholder
+
+        def define(expression: sp.Expr) -> sp.Expr:
+            if expression.is_Atom:
+                return expression
+            if expression not in placeholders:
+                placeholders[expression] = sp.Dummy(f"e{len(placeholders)}", real=True)
+                definitions.append((placeholders[expression], expression))
+            return placeholders[expression]
+
+        placeholderM = [{column: define(entry.xreplace(stateMap)) for column, entry in row.items()} for row in M]
+        placeholderB = [define(-item.xreplace(stateMap)) for item in b]
+        if (set(y) | set(stateMap)) & set().union(
+                *(item.free_symbols for _, item in definitions), *(item.free_symbols for item in placeholderB),
+                *(item.free_symbols for row in placeholderM for item in row.values())):
             raise ValueError(f"{label}: reduction failed, the algebraic solution still contains "
                              "an algebraic unknown or an eliminated state")
-        step = placeholderM.LUsolve(placeholderB, iszerofunc=lambda item: item == 0)
-        definitions += [(symbol, -step[i]) for i, symbol in enumerate(y)]
+        if not samples:  # no finite sample: structural pivots
+            sample = np.zeros((len(y), len(y)))
+            for row, column, _ in entries:
+                sample[row, column] = randomPoint.uniform(0.5, 1.5)
+            samples.append(sample)
+        step = RLGrid._sparseSolve(placeholderM, placeholderB, samples[0], define)
+        if step is None:
+            raise ValueError(f"{label}: the reduced equations are singular, the algebraic unknowns are not "
+                             "determined (for a bus: add a C or a voltage device)")
+        definitions += zip(y, step)
 
         # 6. The ODE: dx/dt of every kept state, with the eliminated states substituted;
         #    y stays a symbol (defined by definitions).
@@ -548,6 +623,68 @@ class RLGrid:
             "states": kept, "rows": reducedRows, "definitions": definitions, "stateMap": stateMap,
             "driven": driven,
         }
+
+    @staticmethod
+    def _sparseSolve(
+        matrix: list[dict[int, sp.Expr]], rhs: list[sp.Expr], sample: np.ndarray, define: Any,
+    ) -> list[sp.Expr] | None:
+        """Solve ``matrix z = rhs`` by sparse elimination; ``None`` if no nonzero pivot is left.
+
+        ``matrix`` holds one ``{column: nonzero entry}`` dict per row; ``sample`` is the matrix
+        at random values: a pivot must be nonzero there. The diagonal pivot with the least
+        fill-in is taken (any other entry if no diagonal one is usable), e.g. a radial feeder
+        is eliminated from its ends inwards. ``define(expression)`` may replace an intermediate
+        result by a symbol.
+        """
+        rows, rhs, numeric = [dict(row) for row in matrix], list(rhs), np.array(sample, dtype=float)
+        scale = np.abs(numeric).max(axis=1, initial=0.0)
+        rowsOf: list[set[int]] = [set() for _ in rows]
+        for row, entries in enumerate(rows):
+            for column in entries:
+                rowsOf[column].add(row)
+        openRows, openColumns = set(range(len(rows))), set(range(len(rows)))
+        order: list[tuple[int, int]] = []
+
+        def cost(pivot: tuple[int, int]) -> tuple[int, int, int]:
+            return (len(rows[pivot[0]]) - 1) * (len(rowsOf[pivot[1]]) - 1), *pivot
+
+        def usable(row: int, column: int) -> bool:
+            return abs(numeric[row, column]) > 1e-9 * scale[row]
+
+        while openRows:
+            candidates = [(k, k) for k in openRows & openColumns if k in rows[k] and usable(k, k)] or [
+                (row, column) for row in openRows for column in rows[row] if usable(row, column)]
+            if not candidates:
+                return None
+            pivotRow, pivotColumn = min(candidates, key=cost)
+            order.append((pivotRow, pivotColumn))
+            openRows.remove(pivotRow)
+            openColumns.remove(pivotColumn)
+            pivot = rows[pivotRow][pivotColumn]
+            for column in rows[pivotRow]:
+                rowsOf[column].discard(pivotRow)
+            for row in sorted(rowsOf[pivotColumn]):
+                factor = define(rows[row].pop(pivotColumn) / pivot)
+                numericFactor = numeric[row, pivotColumn] / numeric[pivotRow, pivotColumn]
+                for column, entry in rows[pivotRow].items():
+                    if column == pivotColumn:
+                        continue
+                    value = define(rows[row].get(column, sp.S.Zero) - factor * entry)
+                    numeric[row, column] -= numericFactor * numeric[pivotRow, column]
+                    if value == 0:
+                        rows[row].pop(column, None)
+                        rowsOf[column].discard(row)
+                    else:
+                        rows[row][column] = value
+                        rowsOf[column].add(row)
+                rhs[row] = define(rhs[row] - factor * rhs[pivotRow])
+        solution: list[sp.Expr] = [sp.S.Zero] * len(rows)
+        for pivotRow, pivotColumn in reversed(order):
+            entries = dict(rows[pivotRow])
+            pivot = entries.pop(pivotColumn)
+            solution[pivotColumn] = define((rhs[pivotRow] - sp.Add(*[
+                entry * solution[column] for column, entry in entries.items()])) / pivot)
+        return solution
 
     def _structureKey(self) -> tuple:
         """Fingerprint everything that enters the symbolic model, but no numeric values.
@@ -624,7 +761,10 @@ class RLGrid:
 
     def _buildSymbolicEntry(self) -> dict[str, Any]:
         """Derive and compile the symbolic model (slow; result is shared via the cache)."""
+        self.progress(f"assembling the equations of {len(self.Vdev) + len(self.Idev) + len(self.attached)} device(s) "
+                      f"and {self.b} branch(es)")
         f, g = self.getStateAndOutputEquationsSym()
+        self.progress("substituting the network into the initialization equations")
         branchStates = self.branchStateCount
         if branchStates:
             Jbar = sp.kronecker_product(sp.eye(branchStates // 2), sp.Matrix([[0, -1], [1, 0]]))
@@ -650,6 +790,7 @@ class RLGrid:
         if fInitStateIndices.size != f_init_residual.rows:
             raise ValueError("initialization residual/state mapping is inconsistent")
         fInitStateIndices.setflags(write=False)
+        self.progress(f"generating the numeric functions of {f.rows} state and {g.rows} output equation(s)")
         # Cached objects are shared between grids, so store them immutable.
         # The state Jacobian is not built here: it dominates construction time
         # and is only needed for linear analyses (see A_sym / A_core).
@@ -671,6 +812,7 @@ class RLGrid:
         than differentiating the expanded model.
         """
         if "A_cse" not in self._modelEntry:
+            self.progress(f"differentiating {len(self.x)} equations in {len(self.x)} states")
             self._modelEntry["A_cse"] = cseJacobian(self.f_init_sym, self.x, intermediates=self._intermediates)
         return self._modelEntry["A_cse"]
 
@@ -688,7 +830,9 @@ class RLGrid:
     def A_core(self):
         """Numeric state Jacobian, compiled on first use and shared via the model cache."""
         if "AFunction" not in self._modelEntry:
-            self._modelEntry["AFunction"] = self._lambdifyCse(*self.A_cse)
+            replacements, jacobian = self.A_cse
+            self.progress(f"generating the numeric Jacobian ({len(replacements)} intermediate expressions)")
+            self._modelEntry["AFunction"] = self._lambdifyCse(replacements, jacobian)
         return self._wrap(self._modelEntry["AFunction"], matrix=True)
 
     # ------------------------------------------------------------------ RMS
@@ -821,8 +965,10 @@ class RLGrid:
                 slow += [offset + i for i in sorted(set(device.thetaIndices) | set(device.rmsDynamicIndices))]
                 offset += device.n
             F = sp.Matrix(rows)
+            self.progress("RMS: linearizing the model in states and references")
             # One CSE pass for [dF/dx, dF/du], split afterwards.
             Ax, Bu = splitColumns(*cseJacobian(F, list(self.x) + list(self.u), intermediates=self._intermediates), len(self.x))
+            self.progress("RMS: solving the fast states in closed form")
             f_rms, x_rms, g_rms, y_rms, ports = self.getRMSEquationsSym()
             fast = [symbol for i, symbol in enumerate(self.x) if i >= self.branchStateCount and i not in slow]
             parameters = list(self.parameterMap["parameterSymbols"])
@@ -831,7 +977,9 @@ class RLGrid:
             z = [symbol for node in ports["tear"] for symbol in ports["v"][node]] + ports["implicit"]
             sourceCurrents = [symbol for pair in ports["sources"].values() for symbol in pair]
             formulas = list(x_rms.items())
+            self.progress(f"RMS: linearizing the algebraic equations ({len(z)} Newton unknown(s))")
             dY = cseJacobian(y_rms + g_rms, z, intermediates=formulas) if z else ([], sp.zeros(0, 0))
+            self.progress("RMS: generating the numeric functions")
             self._modelEntry["rms"] = {
                 "differential": tuple(slow), "F_sym": sp.ImmutableMatrix(F),
                 "A_cse": Ax, "B_cse": Bu,
@@ -1023,53 +1171,143 @@ class RLGrid:
             "leftEigenvectors": leftVectors, "leadingModeTable": modeTable[:12],
         }
 
-    def solvePowerFlow(self, vPref: Any) -> tuple[np.ndarray, dict[str, Any]]:
+    def solvePowerFlow(self, vPref: Any, *, buildOnly: bool = False) -> tuple[np.ndarray, dict[str, Any]] | None:
         """Power flow on the whole network: retained nodes, then ``floatingNodes``.
 
         The cluster reduction only concerns the EMT model; here every current device
         sits on its own node. ``V``/``theta`` cover all power-flow nodes,
         ``busVoltage`` the retained nodes and ``floatingVoltage`` the others;
-        ``Pdevice``/``Qdevice`` follow ``Vdev + Idev + attached``.
+        ``Pdevice``/``Qdevice`` follow ``Vdev + Idev + attached``. ``buildOnly`` compiles the
+        device equations and their Jacobians without solving (``System.compile``).
         """
         vPref = np.asarray(vPref, dtype=float).reshape(-1)
+        self.refreshParameters()
         devices = self.Vdev + self.Idev + [device for device, _ in self.attached]
+        # The last solution is kept: the power flow is displayed, then starts the operating point.
+        key = (vPref.tobytes(), self.parameterMap["parameterValues"].tobytes(),
+               tuple((device.Inputscale, device.Outputscale) for device in devices))
+        if not buildOnly and self._powerFlowSolution is not None and self._powerFlowSolution[0] == key:
+            return self._powerFlowSolution[1].copy(), dict(self._powerFlowSolution[2])
         deviceNode = np.r_[np.arange(self.n), np.arange(self.n), [node for _, node in self.attached]].astype(int)
         nodeCount = self.pfA.shape[0]
         Z = np.r_[self.R + 1j * self.L, [
             self.p[str(cluster["Rsym"][column])]["num"] + 1j * self.p[str(cluster["Lsym"][column])]["num"]
             for cluster in self.clusters for column in cluster["columns"]
         ]]
-        Y = self.pfA @ np.diag(1 / Z) @ self.pfA.T
-        P, Q, V, theta = sp.symbols("P Q V theta", real=True)
-        deviceFunctions = []
-        for device in devices:
-            powerScale = device.Outputscale / device.Inputscale
-            localVoltage = V / device.Outputscale if device.type == "Voltage" else device.Inputscale * V
-            equation = sp.Matrix(device.getPowerFlowEquations(
-                localVoltage, theta, P / powerScale, Q / powerScale
-            ))
-            equation = equation.subs({symbol: vPref[self.u.index(symbol)] for symbol in device.uref})
-            deviceFunctions.append(sp.lambdify((P, Q, V, theta), equation, "numpy"))
+        Y = (self.pfA / Z) @ self.pfA.T
         nd = len(devices)
+        functions, constants, powerScale, voltageScale = [], [], np.ones(nd), np.ones(nd)
+        referenceIndex = {symbol: index for index, symbol in enumerate(self.u)}
+        for d, device in enumerate(devices):
+            # Device equations and their Jacobian in (P, Q, V, theta), built once with references
+            # and parameters as arguments: a new parameter value is only substituted. Devices read
+            # p[...]["num"], which holds the symbols during the build. A parameter the device does
+            # not accept as a symbol (int(p), np.cos(p)) stays a number; only a new value of it
+            # builds the equations of this device again.
+            numbers = {name: parameter["num"] for name, parameter in device.p.items()}
+            values = [value for item in numbers.values()
+                      for value in np.asarray(item, dtype=float).reshape(-1, order="F")]
+            # Plain attributes may select equations as well; scales enter as numbers below.
+            settings = tuple((name, value) for name, value in sorted(vars(device).items())
+                             if isinstance(value, (bool, int, float, str))
+                             and name not in ("Vb", "Sb", "Ib", "Inputscale", "Outputscale"))
+            variants = _POWER_FLOW_CACHE.setdefault(
+                (type(device), settings, tuple(device.uref), tuple(device.p),
+                 sp.ImmutableMatrix(device.f), sp.ImmutableMatrix(device.g)), [])
+            compiled = next((item for fixed, item in variants if all(
+                np.array_equal(numbers[name], value) for name, value in fixed.items())), None)
+            if compiled is None:
+                point = np.random.default_rng(1).uniform(0.5, 1.2, 4 + len(device.uref))
+                variables = list(sp.symbols("P Q V theta", real=True))
+                P, Q, V, theta = variables
+                expected = np.asarray(sp.Matrix(device.getPowerFlowEquations(V, theta, P, Q)).subs(
+                    dict(zip([*variables, *device.uref], point))), dtype=float).reshape(-1)
+                arguments = [*variables, *device.uref, *(
+                    symbol for parameter in device.p.values()
+                    for symbol in np.asarray(parameter["sym"], dtype=object).reshape(-1, order="F"))]
+                for attempt in ("all symbols", "accepted symbols", "numbers"):
+                    accepted = list(numbers) if attempt == "all symbols" else []
+                    if attempt == "accepted symbols":
+                        for name in numbers:
+                            try:
+                                device.p[name]["num"] = device.p[name]["sym"]
+                                device.getPowerFlowEquations(V, theta, P, Q)
+                                accepted.append(name)
+                            except Exception:  # whatever the device raises on a symbol
+                                pass
+                            finally:
+                                device.p[name]["num"] = numbers[name]
+                    try:
+                        for name in accepted:
+                            device.p[name]["num"] = device.p[name]["sym"]
+                        equations = sp.Matrix(device.getPowerFlowEquations(V, theta, P, Q))
+                        compiled = tuple(
+                            sp.lambdify(arguments, item, "numpy", cse=True)
+                            for item in (list(equations), equations.jacobian(variables).tolist()))
+                        actual = np.asarray(compiled[0](*point, *values), dtype=float).reshape(-1)
+                        np.asarray(compiled[1](*point, *values), dtype=float)
+                        if not np.allclose(actual, expected, rtol=1e-8, atol=1e-10):
+                            raise ValueError(f"{type(device).__name__}: power-flow equations with parameter "
+                                             "symbols differ from those with numbers")
+                        break
+                    except Exception:
+                        if attempt == "numbers":
+                            raise
+                    finally:
+                        for name, value in numbers.items():
+                            device.p[name]["num"] = value
+                fixed = {name: np.copy(numbers[name]) for name in numbers if name not in accepted}
+                variants.append((fixed, compiled))
+                self.progress(f"power-flow equations of {type(device).__name__}{device.index}"
+                              + (f" (fixed numbers: {', '.join(fixed)})" if fixed else ""))
+            functions.append(compiled)
+            constants.append([*(vPref[referenceIndex[symbol]] for symbol in device.uref), *values])
+            powerScale[d] = device.Outputscale / device.Inputscale
+            voltageScale[d] = 1 / device.Outputscale if device.type == "Voltage" else device.Inputscale
+        if buildOnly:
+            return None
+        incidence = np.zeros((nodeCount, nd))
+        incidence[deviceNode, np.arange(nd)] = 1
 
         def residual(z: np.ndarray) -> np.ndarray:
-            magnitude, angle = z[:nodeCount], z[nodeCount:2 * nodeCount]
-            active = z[2 * nodeCount:2 * nodeCount + nd]
-            reactive = z[2 * nodeCount + nd:]
-            voltage = magnitude * np.exp(1j * angle)
-            networkPower = voltage * np.conj(Y @ voltage)
-            activeNode = np.bincount(deviceNode, weights=active, minlength=nodeCount)
-            reactiveNode = np.bincount(deviceNode, weights=reactive, minlength=nodeCount)
-            parts = [networkPower.real - activeNode, networkPower.imag - reactiveNode]
-            for d, function in enumerate(deviceFunctions):
-                parts.append(np.asarray(
-                    function(active[d], reactive[d], magnitude[deviceNode[d]], angle[deviceNode[d]]),
-                    dtype=float,
-                ).reshape(-1))
+            voltage = z[:nodeCount] * np.exp(1j * z[nodeCount:2 * nodeCount])
+            mismatch = voltage * np.conj(Y @ voltage) - incidence @ (
+                z[2 * nodeCount:2 * nodeCount + nd] + 1j * z[2 * nodeCount + nd:])
+            parts = [mismatch.real, mismatch.imag]
+            for d, (function, _) in enumerate(functions):
+                node = deviceNode[d]
+                parts.append(np.asarray(function(
+                    z[2 * nodeCount + d] / powerScale[d], z[2 * nodeCount + nd + d] / powerScale[d],
+                    z[node] * voltageScale[d], z[nodeCount + node], *constants[d]), dtype=float).reshape(-1))
             return np.concatenate(parts)
 
+        def jacobian(z: np.ndarray) -> np.ndarray:
+            rotation = np.exp(1j * z[nodeCount:2 * nodeCount])
+            voltage = z[:nodeCount] * rotation
+            current = Y @ voltage
+            magnitudeColumns = voltage[:, None] * np.conj(Y * rotation) + np.diag(np.conj(current) * rotation)
+            angleColumns = 1j * voltage[:, None] * (np.diag(np.conj(current)) - np.conj(Y * voltage))
+            zero = np.zeros_like(incidence)
+            matrix = np.zeros((z.size, z.size))
+            matrix[:nodeCount] = np.hstack((magnitudeColumns.real, angleColumns.real, -incidence, zero))
+            matrix[nodeCount:2 * nodeCount] = np.hstack((magnitudeColumns.imag, angleColumns.imag, zero, -incidence))
+            for d, (_, derivative) in enumerate(functions):
+                node, row = deviceNode[d], 2 * nodeCount + 2 * d
+                active, reactive = z[2 * nodeCount + d] / powerScale[d], z[2 * nodeCount + nd + d] / powerScale[d]
+                remaining = (z[node] * voltageScale[d], z[nodeCount + node], *constants[d])
+                with np.errstate(all="ignore"):
+                    block = np.asarray(derivative(active, reactive, *remaining), dtype=float)
+                    if not np.isfinite(block).all():
+                        # sqrt(i.i) has no derivative at zero current (the flat start): linearize next to it.
+                        block = np.asarray(derivative(active + 1e-6, reactive + 1e-6, *remaining), dtype=float)
+                matrix[row:row + 2, [2 * nodeCount + d, 2 * nodeCount + nd + d, node, nodeCount + node]] = (
+                    block * [1 / powerScale[d], 1 / powerScale[d], voltageScale[d], 1.0])
+            return matrix
+
         z0 = np.r_[np.ones(nodeCount), np.zeros(nodeCount + 2 * nd)]
-        solution = root(residual, z0, method="hybr", options={"xtol": 1e-10})
+        solution = root(residual, z0, jac=jacobian, method="hybr", options={"xtol": 1e-10})
+        if not solution.success:
+            solution = root(residual, z0, method="hybr", options={"xtol": 1e-10})
         z = solution.x
         magnitude, angle = z[:nodeCount], z[nodeCount:2 * nodeCount]
         active = z[2 * nodeCount:2 * nodeCount + nd]
@@ -1085,6 +1323,7 @@ class RLGrid:
             "V": magnitude, "theta": angle, "Pdevice": active, "Qdevice": reactive,
             "deviceNode": deviceNode,
         }
+        self._powerFlowSolution = (key, z.copy(), dict(info))
         return z, info
 
     def getOperatingPoints(self, vPref: Any) -> tuple[np.ndarray, dict[str, Any]]:
@@ -1111,8 +1350,17 @@ class RLGrid:
             xInit[nextState:nextState + len(device.x)] = deviceState
             nextState += len(device.x)
         self.refreshParameters()
+        # The initialization residual is f_init without the frame-angle rows: same linearization.
+        linearization = None
+        if all(type(device).getFInit is Device.getFInit for device, _, _ in ordered):
+            try:
+                linearization = self.A_core
+            except ValueError:  # unresolved derivative of a user device
+                pass
         solution = least_squares(
             lambda state: self.f_init(state, vPref), xInit,
+            jac="2-point" if linearization is None
+            else lambda state: np.asarray(linearization(state, vPref), dtype=float)[self.fInitStateIndices],
             method="lm" if self._f_init_residual.rows >= len(xInit) else "trf",
             max_nfev=50_000, ftol=1e-11, xtol=1e-11, gtol=1e-11,
         )
