@@ -55,8 +55,13 @@ class GFL_C_F_L(Device):
 
         # Normal current priority
         Imax = p("Imax")
+        # Headroom sqrt(max(x, 0)) has an infinite derivative at x = 0 (the current at Imax),
+        # which makes the Jacobian NaN. sqrt(max(x, 0) + eps^2) - eps differs by < eps and
+        # has a finite derivative.
+        eps = sp.Rational(1, 1000)
+        headroom = lambda x: sp.sqrt(pos(x) + eps**2) - eps
         idNormal = saturate(iref0[0], 0, Imax)
-        iqLimit = sp.sqrt(pos(Imax**2 - idNormal**2))
+        iqLimit = headroom(Imax**2 - idNormal**2)
         iqNormal = saturate(iref0[1], -iqLimit, iqLimit)
         iNormal = sp.Matrix([idNormal, iqNormal])
 
@@ -64,7 +69,7 @@ class GFL_C_F_L(Device):
         iqLvrt = saturate(
             -p("K1") * (p("Vth") - vmag), -Imax, Imax
         )
-        idLimit = sp.sqrt(pos(Imax**2 - iqLvrt**2))
+        idLimit = headroom(Imax**2 - iqLvrt**2)
         idLvrt = saturate(p("Id2"), 0, idLimit)
         iLvrt = sp.Matrix([idLvrt, iqLvrt])
 
