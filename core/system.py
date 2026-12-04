@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from abc import ABC
 from collections.abc import Callable, Iterable, Mapping
+import builtins
+import hashlib
+import importlib
+import linecache
+import pickle
+import sys
 import threading
+import types
 import warnings
 from time import perf_counter
 from typing import Any
@@ -15,7 +22,7 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import least_squares, root
 
 from .device import Device
-from .rl_grid import RLGrid
+from .rl_grid import _MODEL_CACHE, RLGrid
 from .small_signal_analyzer import SmallSignalAnalyzer
 from .transient_voltage_analyzer import TransientVoltageAnalyzer
 
@@ -116,6 +123,7 @@ class System(ABC):
         if progress is not None:
             grid.progress = progress
         try:
+            self._loadStoredModel()
             for number, (stage, title) in enumerate(steps, 1):
                 if stage not in stages:
                     continue
@@ -150,9 +158,89 @@ class System(ABC):
                     continue
                 built = built or stage != "powerflow"
                 grid.progress(f"step {number}/4 done ({perf_counter() - started:.2f} s)")
+            self._storeModel()
         finally:
             grid.progress = previous
         return built
+
+    def _loadStoredModel(self) -> None:
+        """Put the model stored by :meth:`_storeModel` into the model cache, if there is one.
+
+        The file is ``<outputMatFactory.outputDirectory>/<name>-model-<hash>.pkl``; the hash is that
+        of ``RLGrid._structureKey()``, so a system that differs only in parameter values uses it.
+        Generated (lambdify) functions are stored as their source and compiled again here.
+        """
+        grid = self.rlGrid
+        if "_modelEntry" in grid.__dict__:
+            return
+        key = grid._structureKey()
+        name = "".join(c if c.isalnum() or c in "-_" else "_" for c in self.name)
+        self._modelFile = (self.outputMatFactory.outputDirectory
+                           / f"{name}-model-{hashlib.sha256(repr(key).encode()).hexdigest()[:32]}.pkl")
+        if key in _MODEL_CACHE or not self._modelFile.is_file():
+            return
+
+        class Unpickler(pickle.Unpickler):
+            def persistent_load(self, stored):
+                source, names, functionName = stored
+                filename = f"<lambdifygenerated-stored-{hashlib.sha256(source.encode()).hexdigest()[:16]}>"
+                linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+                namespace = {"__builtins__": builtins, **{
+                    name: importlib.import_module(value[1]) if isinstance(value, tuple) and value[0] == "__module__"
+                    else value for name, value in names.items()}}
+                exec(compile(source, filename, "exec"), namespace)
+                return namespace[functionName]
+
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, 200000))  # SymPy trees are deep
+        try:
+            with self._modelFile.open("rb") as file:
+                entry = Unpickler(file).load()
+            _MODEL_CACHE[key] = entry
+            grid.progress(f"loaded the stored model {self._modelFile.name} ({', '.join(entry['storedStages'])})")
+        except Exception as error:  # a damaged or outdated file is rebuilt
+            warnings.warn(f"{self.name}: stored model {self._modelFile.name} not used: {error}", stacklevel=3)
+        finally:
+            sys.setrecursionlimit(limit)
+
+    def _storeModel(self) -> None:
+        """Write the built model (see :meth:`_loadStoredModel`) when it has stages the file lacks."""
+        grid = self.rlGrid
+        if "_modelEntry" not in grid.__dict__ or not hasattr(self, "_modelFile"):
+            return
+        entry = grid._modelEntry
+        stages = tuple(stage for stage, item in (("EMT", "f"), ("linearization", "AFunction"), ("RMS", "rms"))
+                       if item in entry)
+        if entry.get("storedStages") == stages:
+            return
+
+        class Pickler(pickle.Pickler):
+            def persistent_id(self, item):
+                code = getattr(item, "__code__", None)
+                if not (isinstance(item, types.FunctionType) and code.co_filename.startswith("<lambdifygenerated")):
+                    return None
+                names = {name: ("__module__", value.__name__) if isinstance(value, types.ModuleType) else value
+                         for name in code.co_names if name != "__builtins__"
+                         for value in [item.__globals__.get(name, builtins)] if value is not builtins}
+                return "".join(linecache.cache[code.co_filename][2]), names, item.__name__
+
+        grid.progress("saving the compiled model")
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(limit, 200000))
+        temporary = self._modelFile.with_suffix(".tmp")
+        try:
+            entry["storedStages"] = stages
+            self._modelFile.parent.mkdir(parents=True, exist_ok=True)
+            with temporary.open("wb") as file:
+                Pickler(file, protocol=pickle.HIGHEST_PROTOCOL).dump(entry)
+            temporary.replace(self._modelFile)
+            grid.progress(f"compiled model saved: {self._modelFile}")
+        except Exception as error:
+            entry.pop("storedStages", None)
+            temporary.unlink(missing_ok=True)
+            warnings.warn(f"{self.name}: compiled model not saved: {error}", stacklevel=3)
+        finally:
+            sys.setrecursionlimit(limit)
 
     def initialize(
         self, time_s: float = 0.0, *, Reference: Any = None,
