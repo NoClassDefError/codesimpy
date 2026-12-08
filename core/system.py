@@ -177,8 +177,14 @@ class System(ABC):
         name = "".join(c if c.isalnum() or c in "-_" else "_" for c in self.name)
         self._modelFile = (self.outputMatFactory.outputDirectory
                            / f"{name}-model-{hashlib.sha256(repr(key).encode()).hexdigest()[:32]}.pkl")
-        if key in _MODEL_CACHE or not self._modelFile.is_file():
+        if key in _MODEL_CACHE:
+            grid.progress("using the model compiled earlier in this session")
             return
+        if not self._modelFile.is_file():
+            grid.progress(f"no stored model {self._modelFile} (structure changed or never saved); building it")
+            return
+        grid.progress(f"loading the stored model {self._modelFile.name} "
+                      f"({self._modelFile.stat().st_size / 2**20:.1f} MB)")
 
         class Unpickler(pickle.Unpickler):
             def persistent_load(self, stored):

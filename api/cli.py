@@ -116,6 +116,8 @@ class CLI:
         params = request.get("params", {})
         if params.get("resend"):
             self.sentDescriptorParts = {}  # the extension no longer holds them
+            if self.system is not None:
+                self.system.outputJsonFactory.heldRMS = None
         if method == "getSystems":
             self.outputJsonFactory.writeResponse(requestId, list(self.registry.systems))
         elif method == "workspace.set":
@@ -315,15 +317,15 @@ class CLI:
     def responseDescriptor(self, descriptor: Any) -> Any:
         """Leave out heavy descriptor parts the extension already holds unchanged.
 
-        Signals and RMS results can be hundreds of MB for small output steps.
-        A part identical (same object) to the one in a previous response is
-        dropped and listed in ``omittedFields``; the extension restores it from
-        its cached snapshot.
+        Signals can be hundreds of MB for small output steps. A part identical
+        (same object) to the one in a previous response is dropped and listed in
+        ``omittedFields``; the extension restores it from its cached snapshot.
+        The RMS waveforms (``rmsSignals``) are left out by ``getDescriptor`` itself.
         """
         if not isinstance(descriptor, dict):
             return descriptor
-        trimmed, omitted = dict(descriptor), []
-        for key in ("signals", "rmsSimulation"):
+        trimmed, omitted = dict(descriptor), list(descriptor.get("omittedFields", []))
+        for key in ("signals",):
             value = descriptor.get(key)
             if value and value is self.sentDescriptorParts.get(key):
                 trimmed.pop(key)
@@ -486,7 +488,7 @@ class CLI:
         factory = self.system.outputJsonFactory
         self.status("rms", f"simulating {time_s[0]:g} to {time_s[-1]:g} s, {time_s.size} samples")
         # The extension replaces its RMS result with a live one when the run starts.
-        self.sentDescriptorParts.pop("rmsSimulation", None)
+        factory.heldRMS = None
         factory.beginSimulation(requestId, kind="rms")
         self.outputJsonFactory.writeEvent(
             "rms.started", requestId,
@@ -508,6 +510,7 @@ class CLI:
         self.system.outputMatFactory.latestRMSResult = rms
         self.system.outputMatFactory.latestRMSCorrected = None
         factory.latestRMS = factory.serializeRMS(rms)
+        factory.heldRMS = (rms, None)  # streamed as rms.chunk: not sent again
         snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
         # Set before the response, so that a request sent in reply to it ends the correction.
         self.correcting = bool(params.get("correction")) and not System.stopRequest.is_set()

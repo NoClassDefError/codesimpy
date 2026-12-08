@@ -41,7 +41,10 @@ class OutputJsonFactory:
         # (simulation, busIds, signals) of the last buildSignals call in getDescriptor.
         self._signalsCache: tuple[Any, list[str], list[dict[str, Any]]] | None = None
         self.latestInteractionAnalysis: dict[str, Any] = {}
-        self.latestRMS: dict[str, Any] = {}
+        self.latestRMS: dict[str, Any] = {}  # RMS result without its waveforms (serializeRMS)
+        # (RMS result, RMS+Delta result) of outputMatFactory whose waveforms the extension
+        # holds (streamed as rms.chunk, or sent in an earlier descriptor): left out of the next.
+        self.heldRMS: tuple[Any, Any] | None = None
         # (reference at t = 0, serialized power flow) of the last serializePowerFlow call.
         self._powerFlowCache: tuple[tuple[float, ...], dict[str, Any]] | None = None
 
@@ -235,7 +238,21 @@ class OutputJsonFactory:
             {**self._parameter(name, name, self.system.parameters[name], "", "System"), "editable": True}
             for name in editableParameterNames
         ]
+        # RMS waveforms are built from the raw result, like the EMT signals, and only when the
+        # extension does not hold them yet (a large system gives hundreds of MB of JSON).
+        rmsResult = (self.system.outputMatFactory.latestRMSResult, self.system.outputMatFactory.latestRMSCorrected)
+        rmsHeld = self.heldRMS is not None and all(a is b for a, b in zip(rmsResult, self.heldRMS))
+        rmsSignals = []
+        if rmsResult[0] is not None and not rmsHeld:
+            rmsSignals = self.buildSignals(rmsResult[0])
+            if rmsResult[1] is not None:
+                # The corrected signals keep the RMS label prefix (so default plots group them
+                # with the RMS traces) and get an [RMS+Δ] suffix and a distinct id.
+                rmsSignals += [{**signal, "id": f"{signal['id']}-rms-delta", "label": f"{signal['label']} [RMS+Δ]"}
+                               for signal in self.buildSignals(rmsResult[1])]
+            self.heldRMS = rmsResult
         return {
+            **({"omittedFields": ["rmsSignals"]} if rmsHeld else {"rmsSignals": rmsSignals}),
             "schemaVersion": 1,
             "system": {
                 "id": re.sub(r"[^a-zA-Z0-9_-]", "-", self.system.name).lower(),
@@ -342,19 +359,11 @@ class OutputJsonFactory:
     def serializeRMS(
         self, rms: dict[str, Any], corrected: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """[snapshot] Serialize an RMS run and its optional RMS+Delta correction.
+        """[snapshot] Serialize an RMS run and its optional RMS+Delta correction, without waveforms.
 
-        The corrected signals keep the RMS label prefix (so default plots group
-        them with the RMS traces) and get an ``[RMS+Δ]`` suffix and a distinct id.
+        The waveforms are the descriptor's ``rmsSignals`` (:meth:`getDescriptor`), built from
+        the raw result kept by ``outputMatFactory``; ``signals`` stays empty here.
         """
-        signals = self.buildSignals(rms)
-        if corrected is not None:
-            for signal in self.buildSignals(corrected):
-                signals.append({
-                    **signal,
-                    "id": f"{signal['id']}-rms-delta",
-                    "label": f"{signal['label']} [RMS+Δ]",
-                })
         residual = np.asarray(rms.get("algebraicResidual", []), dtype=float)
         result = {
             "available": True,
@@ -365,7 +374,7 @@ class OutputJsonFactory:
             "time_s": self.jsonSafe(np.asarray(rms["time_s"], dtype=float)),
             "algebraicResidual": self.jsonSafe(residual),
             "maxAlgebraicResidual": float(residual.max()) if residual.size else 0.0,
-            "signals": signals,
+            "signals": [],
         }
         if corrected is not None:
             quasiStatic = np.asarray(corrected.get("quasiStaticModeCount", []), dtype=int)
