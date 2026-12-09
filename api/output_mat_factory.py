@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,11 +94,13 @@ class OutputMatFactory:
             self.layout = self.layout if self.layout is not None else restored.get("layout")
             if "simulation" in restored:
                 self.latestSimulation = restored["simulation"]
+                self.system.outputJsonFactory.restoredSimulation = restored["simulation"]
             if "smallSignal" in restored:
                 self.system.smallSignal.latestAnalysis = restored["smallSignal"]
             if "rms" in restored:
                 self.latestRMSResult, self.latestRMSCorrected = restored["rms"]
                 self.system.outputJsonFactory.latestRMS = restored["rmsDescriptor"]
+                self.system.outputJsonFactory.restoredRMS = restored["rms"]
             if "interaction" in restored:
                 self.latestInteractionResult = restored["interaction"]
                 self.system.outputJsonFactory.latestInteractionAnalysis = restored["interactionDescriptor"]
@@ -133,9 +136,43 @@ class OutputMatFactory:
         if layout is not None:
             return snapshotFile, None  # only the layout changed: the frontend has the rest
 
-        descriptor = self.system.outputJsonFactory.getDescriptor(self.latestSimulation, powerFlow=powerFlow)
+        jsonFactory = self.system.outputJsonFactory
+        descriptor = jsonFactory.getDescriptor(self.latestSimulation, powerFlow=powerFlow)
         if self.layout is not None:
             descriptor["layout"] = self.layout
+
+        # <model>-snapshot.json: the results without their samples, and for every signal
+        # where its samples are in the .mat, so the extension loads them without the backend.
+        simulation = self.latestSimulation
+        rmsSignals = jsonFactory.buildSignals(self.latestRMSResult, matPath=["rms"]) if self.latestRMSResult else []
+        if self.latestRMSCorrected:
+            rmsSignals += [{**signal, "id": f"{signal['id']}-rms-delta", "label": f"{signal['label']} [RMS+Δ]"}
+                           for signal in jsonFactory.buildSignals(self.latestRMSCorrected, matPath=["rmsCorrected"])]
+        index = {
+            "schemaVersion": 1, "kind": "codesim.snapshotIndex",
+            "systemName": self.system.name, "matFile": snapshotFile.name,
+            "savedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "parameters": self.system.parameters,
+            "signals": jsonFactory.buildSignals(simulation, matPath=["simulation"]) if simulation else [],
+            "rmsSignals": rmsSignals,
+            "simulationData": {
+                "time_s": simulation["time_s"],
+                "referenceNames": simulation.get("referenceNames", self.system.referenceNames),
+                "referenceTrace": simulation["referenceTrace"],
+            } if "state" in simulation and "referenceTrace" in simulation else {},
+            "measurements": simulation.get("measurements", {}),
+            **{key: descriptor.get(key) for key in (
+                "smallSignal", "interactionAnalysis", "rmsSimulation", "powerFlow")},
+        }
+        indexFile = snapshotFile.with_suffix(".json")
+        handle, temporary = tempfile.mkstemp(suffix=".json", dir=indexFile.parent)
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(jsonFactory.jsonSafe(index), stream, ensure_ascii=False, allow_nan=False)
+            os.replace(temporary, indexFile)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
         return snapshotFile, descriptor
 
     @staticmethod

@@ -45,6 +45,11 @@ class OutputJsonFactory:
         # (RMS result, RMS+Delta result) of outputMatFactory whose waveforms the extension
         # holds (streamed as rms.chunk, or sent in an earlier descriptor): left out of the next.
         self.heldRMS: tuple[Any, Any] | None = None
+        # Results restored from the snapshot file (outputMatFactory.saveSnapshot): the extension
+        # reads their samples from the file itself, so they are never sent. They can be
+        # hundreds of MB, more than one message to the extension can hold.
+        self.restoredRMS: tuple[Any, Any] | None = None  # (RMS result, RMS+Delta result)
+        self.restoredSimulation: dict[str, Any] | None = None
         # (reference at t = 0, serialized power flow) of the last serializePowerFlow call.
         self._powerFlowCache: tuple[tuple[float, ...], dict[str, Any]] | None = None
 
@@ -242,8 +247,9 @@ class OutputJsonFactory:
         # extension does not hold them yet (a large system gives hundreds of MB of JSON).
         rmsResult = (self.system.outputMatFactory.latestRMSResult, self.system.outputMatFactory.latestRMSCorrected)
         rmsHeld = self.heldRMS is not None and all(a is b for a, b in zip(rmsResult, self.heldRMS))
+        rmsRestored = self.restoredRMS is not None and all(a is b for a, b in zip(rmsResult, self.restoredRMS))
         rmsSignals = []
-        if rmsResult[0] is not None and not rmsHeld:
+        if rmsResult[0] is not None and not rmsHeld and not rmsRestored:
             rmsSignals = self.buildSignals(rmsResult[0])
             if rmsResult[1] is not None:
                 # The corrected signals keep the RMS label prefix (so default plots group them
@@ -251,8 +257,14 @@ class OutputJsonFactory:
                 rmsSignals += [{**signal, "id": f"{signal['id']}-rms-delta", "label": f"{signal['label']} [RMS+Δ]"}
                                for signal in self.buildSignals(rmsResult[1])]
             self.heldRMS = rmsResult
+        # Results restored from the snapshot file are read there by the extension itself
+        # (<model>-snapshot.json and .mat); their samples are never sent.
+        simulationRestored = bool(simulation) and simulation is self.restoredSimulation
+        omitted = [*(["rmsSignals"] if rmsHeld or rmsRestored else []),
+                   *(["signals", "simulationData"] if simulationRestored else [])]
         return {
-            **({"omittedFields": ["rmsSignals"]} if rmsHeld else {"rmsSignals": rmsSignals}),
+            **({"omittedFields": omitted} if omitted else {}),
+            **({} if rmsHeld or rmsRestored else {"rmsSignals": rmsSignals}),
             "schemaVersion": 1,
             "system": {
                 "id": re.sub(r"[^a-zA-Z0-9_-]", "-", self.system.name).lower(),
@@ -262,12 +274,14 @@ class OutputJsonFactory:
                 "source": source,
             },
             "components": components, "connections": connections,
-            "signals": self.cachedSignals(simulation, busIds),
-            "simulationData": ({
-                "time_s": self.jsonSafe(simulation["time_s"]),
-                "referenceNames": simulation.get("referenceNames", self.system.referenceNames),
-                "referenceTrace": self.jsonSafe(simulation["referenceTrace"]),
-            } if "state" in simulation and "referenceTrace" in simulation else {}),
+            **({} if simulationRestored else {
+                "signals": self.cachedSignals(simulation, busIds),
+                "simulationData": ({
+                    "time_s": self.jsonSafe(simulation["time_s"]),
+                    "referenceNames": simulation.get("referenceNames", self.system.referenceNames),
+                    "referenceTrace": self.jsonSafe(simulation["referenceTrace"]),
+                } if "state" in simulation and "referenceTrace" in simulation else {}),
+            }),
             # Netlist .meas results ({name: value}; None when a measurement failed).
             "measurements": self.jsonSafe(simulation.get("measurements", {})),
             "smallSignal": self.latestSmallSignal,
@@ -634,15 +648,24 @@ class OutputJsonFactory:
             "magnitude": np.abs(matrix).tolist(),
         }
 
-    def buildSignals(self, simulation: dict[str, Any], busIds: list[str] | None = None):
-        """[shared] Serialize the four plot groups followed by every state variable."""
+    def buildSignals(self, simulation: dict[str, Any], busIds: list[str] | None = None,
+                     matPath: list[str] | None = None):
+        """[shared] Serialize the four plot groups followed by every state variable.
+
+        With ``matPath`` (the keys of ``simulation`` in the snapshot ``.mat``) the samples are
+        not copied: each signal gets a ``source`` saying where they are in the file instead
+        (see :meth:`makeSignal`), for the extension to read them without the backend.
+        """
         if not simulation:
             return []
         values = simulation.get("signals", simulation)
-        time = simulation.get("time_s", simulation.get("outputTime_s"))
+        timeKey = "time_s" if "time_s" in simulation else "outputTime_s"
+        time = simulation.get(timeKey)
         if time is None:
             return []
         time = np.asarray(time, dtype=float).reshape(-1)
+        valuesPath = None if matPath is None else [*matPath, *(["signals"] if "signals" in simulation else [])]
+        timePath = None if matPath is None else [*matPath, timeKey]
         signals: list[dict[str, Any]] = []
         if busIds is None:
             busIds = [f"bus-{i + 1}" for i in range(np.asarray(self.system.network["A"]).shape[0])]
@@ -658,17 +681,20 @@ class OutputJsonFactory:
         )
         # Retained buses and network branches, then the buses and branches reduced by
         # RLGrid.localDAEreduction (they have no voltage device but are drawn all the same).
-        sources = [(values, busNames)]
+        sources = [(values, busNames, [])]
         if "reduced" in values:
-            sources.append((values["reduced"], list(values["reduced"]["busNames"])))
+            sources.append((values["reduced"], list(values["reduced"]["busNames"]), ["reduced"]))
         for field, label, unit, ownerKind in plotDefinitions:
-            for source, names in sources:
+            for source, names, subPath in sources:
                 if field not in source:
                     continue
                 matrix = np.asarray(source[field])
                 if matrix.ndim == 1:
                     matrix = matrix[:, None]
-                if matrix.shape[0] != time.size and matrix.shape[1] == time.size:
+                # The .mat holds the transpose (MATLAB is column-major): a NumPy column is
+                # an HDF5 row, unless the samples run along the NumPy rows.
+                samplesOnRows = matrix.shape[0] != time.size and matrix.shape[1] == time.size
+                if samplesOnRows:
                     matrix = matrix.T
                 lineColumns = np.atleast_1d(source.get("lineColumns", range(matrix.shape[1]))).astype(int).ravel()
                 for column in range(matrix.shape[1]):
@@ -682,20 +708,31 @@ class OutputJsonFactory:
                         continue
                     signals.append(self.makeSignal(
                         owner, ownerKind, f"{label}-{ownerName}", unit, time, matrix[:, column],
+                        source=None if matPath is None else {
+                            "time": timePath, "path": [*valuesPath, *subPath, field],
+                            "column" if samplesOnRows else "row": int(column)},
                     ))
         for name, series in values.get("probes", {}).items():  # netlist .probe outputs
-            signals.append(self.makeSignal(systemId, "system", str(name), "", time, series))
+            signals.append(self.makeSignal(
+                systemId, "system", str(name), "", time, series,
+                source=None if matPath is None else {
+                    "time": timePath, "path": [*valuesPath, "probes", str(name)], "row": 0}))
         for deviceName, deviceSignals in values.get("devices", {}).items():  # Device.calculateSignals
             owner = re.sub(r"[^a-zA-Z0-9_-]", "-", deviceName).lower()
             for name, series in deviceSignals.items():
                 shortName = {"activePower": "P", "reactivePower": "Q"}.get(name, name)
-                signals.append(self.makeSignal(owner, "component", f"{shortName}-{deviceName.split('-', 1)[-1]}", "", time, series))
+                signals.append(self.makeSignal(
+                    owner, "component", f"{shortName}-{deviceName.split('-', 1)[-1]}", "", time, series,
+                    source=None if matPath is None else {
+                        "time": timePath, "path": [*valuesPath, "devices", str(deviceName), str(name)], "row": 0}))
         if "state" in simulation:
             state = np.asarray(simulation["state"])
             stateNames = list(map(str, simulation.get("stateNames", self.system.stateNames)))
+            stateOneDimensional = state.ndim == 1
             if state.ndim == 1:
                 state = state[None, :] if time.size == 1 else state[:, None]
-            if state.shape[0] != time.size and state.shape[1] == time.size:
+            samplesOnRows = not stateOneDimensional and state.shape[0] != time.size and state.shape[1] == time.size
+            if samplesOnRows:
                 state = state.T
             stateOwners: dict[str, str] = {}
             for device in [*self.system.devices["Vdev"], *(
@@ -713,17 +750,31 @@ class OutputJsonFactory:
                 signals.append(self.makeSignal(
                     owner, ownerKind, stateName, "",
                     time, state[:, column], "state",
+                    source=None if matPath is None else {
+                        "time": timePath, "path": [*matPath, "state"],
+                        "column" if samplesOnRows else "row": int(column)},
                 ))
         return signals
 
     @staticmethod
     def makeSignal(ownerId: str, ownerKind: str, label: str, unit: str,
-                   time: Any, values: Any, category: str = "output"):
-        """[shared] Build one frontend signal for stdout or a snapshot file."""
-        return {
+                   time: Any, values: Any, category: str = "output", source: dict[str, Any] | None = None):
+        """[shared] Build one frontend signal for stdout or a snapshot file.
+
+        With ``source`` the signal has no samples but says where they are in the snapshot
+        ``.mat``: ``time`` and ``path`` are keys from the file root (the original Python keys,
+        kept as ``codesim_key`` where MATLAB needed another name), ``row`` or ``column`` the
+        index in that HDF5 dataset (which holds the transpose of the NumPy array).
+        """
+        signal = {
             "id": re.sub(r"[^a-zA-Z0-9_-]", "-", f"{ownerId}-{label}").lower(),
             "componentId": ownerId, "ownerId": ownerId, "ownerKind": ownerKind,
             "category": category, "label": re.sub(r"^theta", "θ", label), "unit": unit,
+        }
+        if source is not None:
+            return {**signal, "source": source}
+        return {
+            **signal,
             "time": np.asarray(time, dtype=float).reshape(-1).tolist(),
             "values": np.real(np.asarray(values)).reshape(-1).astype(float).tolist(),
         }

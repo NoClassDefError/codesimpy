@@ -55,7 +55,6 @@ class CLI:
         self.running = True
         self.correcting = False  # an RMS+Delta correction runs after its response was sent
         # Heavy descriptor parts (by identity) the extension already received.
-        self.sentDescriptorParts: dict[str, Any] = {}
 
     @classmethod
     def run(cls) -> None:
@@ -114,10 +113,6 @@ class CLI:
         requestId = request.get("id")
         method = request["method"]
         params = request.get("params", {})
-        if params.get("resend"):
-            self.sentDescriptorParts = {}  # the extension no longer holds them
-            if self.system is not None:
-                self.system.outputJsonFactory.heldRMS = None
         if method == "getSystems":
             self.outputJsonFactory.writeResponse(requestId, list(self.registry.systems))
         elif method == "workspace.set":
@@ -314,30 +309,26 @@ class CLI:
             )
         self.status("compile", f"ready ({perf_counter() - started:.2f} s)")
 
-    def responseDescriptor(self, descriptor: Any) -> Any:
-        """Leave out heavy descriptor parts the extension already holds unchanged.
+    def responseDescriptor(self, descriptor: Any, *, simulationData: bool = False) -> Any:
+        """Leave the samples out of a reply, listed in ``omittedFields``.
 
-        Signals can be hundreds of MB for small output steps. A part identical
-        (same object) to the one in a previous response is dropped and listed in
-        ``omittedFields``; the extension restores it from its cached snapshot.
-        The RMS waveforms (``rmsSignals``) are left out by ``getDescriptor`` itself.
+        They can be hundreds of MB, more than one message the extension can read. The
+        waveforms reach it as chunks streamed while a run runs, and otherwise from the
+        snapshot files (``<model>-snapshot.json`` and ``.mat``), which it reads itself; a
+        part it is not sent, it keeps. ``simulationData`` (time and reference traces) is
+        kept in the reply to the run that produced it.
         """
         if not isinstance(descriptor, dict):
             return descriptor
-        trimmed, omitted = dict(descriptor), list(descriptor.get("omittedFields", []))
-        for key in ("signals",):
-            value = descriptor.get(key)
-            if value and value is self.sentDescriptorParts.get(key):
-                trimmed.pop(key)
-                omitted.append(key)
-            else:
-                self.sentDescriptorParts[key] = value
+        heavy = [key for key in ("signals", "rmsSignals", *(() if simulationData else ("simulationData",)))
+                 if key in descriptor]
+        trimmed = {key: value for key, value in descriptor.items() if key not in heavy}
+        omitted = sorted({*descriptor.get("omittedFields", []), *heavy})
         if omitted:
             trimmed["omittedFields"] = omitted
         return trimmed
 
     def resetModel(self) -> None:
-        self.sentDescriptorParts = {}
         self.system = None
         self.systemName = ""
         self.parameters = {}
@@ -410,8 +401,6 @@ class CLI:
                     + ", ".join(f"{key}={value}" for key, value in solver.items())
                     + f"; breakpoints {list(self.options['Breakpoints_s'])}")
         started = perf_counter()
-        # The extension discards its signals when the run starts.
-        self.sentDescriptorParts.pop("signals", None)
         self.system.outputJsonFactory.beginSimulation(requestId)
         self.outputJsonFactory.writeEvent(
             "simulation.started", requestId,
@@ -432,12 +421,10 @@ class CLI:
                 "simulation.completed", requestId,
                 systemName=self.systemName,
             )
-            # The signals already reached the extension as streamed chunks; leave
-            # them out of the response (listed in omittedFields) instead of resending.
-            if isinstance(descriptor, dict) and descriptor.get("signals"):
-                self.sentDescriptorParts["signals"] = descriptor["signals"]
+            # The signals already reached the extension as streamed chunks (responseDescriptor).
             self.outputJsonFactory.writeResponse(requestId, {
-                "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
+                "descriptor": self.responseDescriptor(descriptor, simulationData=True),
+                "snapshotFile": str(snapshotFile),
             })
         finally:
             self.system.outputJsonFactory.endSimulation()
@@ -526,9 +513,11 @@ class CLI:
             self.status("rms", f"RMS+Δ finished ({corrected['simulationTime_s']:.1f} s); saving the result")
             self.system.outputMatFactory.latestRMSCorrected = corrected
             factory.latestRMS = factory.serializeRMS(rms, corrected)
-            _, descriptor = self.system.outputMatFactory.saveSnapshot()
+            snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
+            # The corrected waveforms are not streamed: the extension reads them from the files.
             self.outputJsonFactory.writeEvent(
-                "rms.corrected", requestId, descriptor=self.responseDescriptor(descriptor))
+                "rms.corrected", requestId, descriptor=self.responseDescriptor(descriptor),
+                snapshotFile=str(snapshotFile))
             self.status("rms", "RMS+Δ done")
         except InterruptedError:
             self.status("rms", "RMS+Δ correction stopped; the RMS result is kept")

@@ -856,6 +856,10 @@ class NetlistSystem(System):
         from .. import registry
 
         for path in hdl:
+            # Its folder is importable even when the file was already loaded under another
+            # name (e.g. lib.gfm via the workspace), so a dotted X model "gfm.Class" resolves.
+            if str(path.parent) not in sys.path:
+                sys.path.insert(0, str(path.parent))
             loaded = any(
                 getattr(module, "__file__", None) and Path(module.__file__).resolve() == path
                 for module in list(sys.modules.values())

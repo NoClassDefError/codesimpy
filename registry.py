@@ -224,6 +224,8 @@ class SystemEntry:
             "id": self.id, "label": self.label, "category": self.category,
             "description": self.description, "source": self.source,
             "file": self.file, "line": self.line,
+            # The system's name: its snapshot files are codegen/<name>-snapshot.{mat,json}.
+            "name": self.cls.__name__,
         }
 
 
