@@ -8,8 +8,8 @@ TEST5 (netlist) · GFM_A_C_L on a bus without capacitor + two GFL_C_F_L on one b
 * - b1 has a capacitor (voltage port) and two current devices (two GFLs).
 * - g has only GFM_A_C_L and one branch: the PCC is removed exactly (the GFM is linear in its port voltage).
 * Tight tolerances: the reduced GFM terminal voltage vm(g) contains Lgfm*di/dt of a high-gain current loop,
-* so it amplifies integration errors (about 0.5 pu at reltol=1e-3).
-.options sbase=10meg vbase=20k freq=50 units=pu method=dop853 reltol=1e-8 abstol=1e-10 residualtol=1e-4
+* so it amplifies integration errors (about 0.5 pu at reltol=1e-3): Radau with reltol=1e-6.
+.options sbase=10meg vbase=20k freq=50 units=pu method=radau reltol=1e-6 abstol=1e-8 residualtol=1e-4
 .param faultStart_s=0.3 faultComplete_s=0.301 recoveryStart_s=0.6 recoveryComplete_s=0.601 faultVoltage=0.5
 + GFLPref=0.8 GFMPref=0.8 GFMVref=1.05
 
@@ -37,7 +37,7 @@ Lgfm b1 g 0.08 R=0.01
 Xgfm g 0 GFM_A_C_L Sb=3meg Lf=0.07 Rv=0.05 Lv=0.01 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5
 + Pref={GFMPref} Vref={GFMVref} wref=1
 
-.tran 0.1m 1
+.tran 0.1m 1 0 10m
 * Reduced buses (m, n2, g) and branches can be probed like any other.
 .probe tran Vm=vm(m) Vn2=vm(n2) Vb1=vm(b1) Vg=vm(g) Pg=par('p(g)') Iload=im(Lload) Igfm=im(Lgfm)
 + delta=par('wrap(@xgfm[delta])')

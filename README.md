@@ -99,19 +99,20 @@ Systems are named like a serial number, `Network__Unit__Unit`. A unit is a conve
 | Control | `A` virtual admittance + current PI; `C` GFL with current references |
 | Limiter | `C` circular limit on the current reference; `F` GFL FRT/LVRT current priority |
 | Filter | `LC` with filter (terminal) capacitor; `L` without |
-| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder |
+| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `TEST5` bus-reduction test system. `_NL` marks a netlist (`.cir`) system |
 
 | System | Description |
 | --- | --- |
-| `SMIB__GFM_A_C_L` | GFM without terminal capacitor (grid impedance embedded in the device) |
-| `SMIB__GFL_C_F_L` | GFL low-voltage ride-through studies with current references, no terminal capacitor |
-| `SMIB__SG` | Synchronous generator on an infinite bus |
-| `CIGRE4__GFM_A_C_LC__GFL_C_F_L` | Four-node CIGRE reduction with the virtual-admittance GFM and the current-reference GFL |
-| `CIGRE14__GFM_A_C_LC__GFL_C_F_L` | Full CIGRE MV 14-bus feeder with GFM and GFL |
+| `SMIB_NL__GFM_A_C_L` | GFM without terminal capacitor behind the grid branch; the PCC is reduced exactly |
+| `SMIB_NL__GFL_C_F_L` | GFL low-voltage ride-through studies with current references, no terminal capacitor (grid impedance embedded in the device) |
+| `SMIB_NL__SG` | Synchronous generator with a terminal capacitor on an infinite bus |
+| `CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L` | Four-node CIGRE reduction with the virtual-admittance GFM and the current-reference GFL |
+| `CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L` | Full CIGRE MV 14-bus feeder with GFM and GFL, fault cleared on the GFM angle |
+| `TEST5_NL__GFM_A_C_L__GFL_C_F_L` | Test system for the reduction of buses without a voltage device |
 
-Each class is one fixed configuration; its docstring gives the full description.
+Every built-in system is a SPICE netlist in `systems/` (one `NetlistSystem` class per `.cir` file, named after the file); its title and comments describe it.
 
-The backend service builds the frontend list from the exported system classes; it is not hard-coded in the extension.
+The backend service builds the frontend list from these classes and the user's workspace; it is not hard-coded in the extension.
 
 ## Project structure
 

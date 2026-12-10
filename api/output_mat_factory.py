@@ -7,7 +7,6 @@ builds that only for the extension.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import tempfile
@@ -18,6 +17,7 @@ from typing import Any
 
 import h5py
 import numpy as np
+import orjson
 
 
 class OutputMatFactory:
@@ -71,7 +71,10 @@ class OutputMatFactory:
         """
         modelName = re.sub(r'[<>:"/\\|?*]', "-", self.system.name)
         snapshotFile = self.outputDirectory / f"{modelName}-snapshot.mat"
-        parameterKey = json.dumps(self.system.outputJsonFactory.jsonSafe(self.system.parameters), sort_keys=True, default=str)
+        parameterKey = orjson.dumps(
+            self.system.parameters, default=self.system.outputJsonFactory.jsonSafe,
+            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS,
+        ).decode("utf-8")
         if self.preserveExisting and not self._restoreChecked and snapshotFile.exists():
             self._restoreChecked = True
             try:
@@ -167,8 +170,10 @@ class OutputMatFactory:
         indexFile = snapshotFile.with_suffix(".json")
         handle, temporary = tempfile.mkstemp(suffix=".json", dir=indexFile.parent)
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump(jsonFactory.jsonSafe(index), stream, ensure_ascii=False, allow_nan=False)
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(orjson.dumps(
+                    index, default=jsonFactory.jsonSafe,
+                    option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS))
             os.replace(temporary, indexFile)
         except BaseException:
             Path(temporary).unlink(missing_ok=True)

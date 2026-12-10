@@ -1,0 +1,19 @@
+SMIB · GFL_C_F_L (netlist)
+* GFL with current references (no outer loop), PLL and FRT/LVRT current priority on an infinite bus,
+* for LVRT and post-fault voltage studies. The grid impedance Rg + jLg is inside the device (its Rg, Lg),
+* so the PCC is the infinite bus itself. Iqref = -Qref: a positive Qref injects reactive power.
+.options sbase=8100 freq=50 units=pu method=radau reltol=1e-4 abstol=1e-6 residualtol=1e-3
+.param SCR=2 rho=0.25 Pref=1 Qref=-0.1 K1=1 Id2=1 faultVoltage=0.5
++ faultStart_s=0.3 faultComplete_s=0.301 recoveryStart_s=0.6 recoveryComplete_s=0.601
+
+* Infinite bus with a voltage dip from faultStart_s to recoveryStart_s.
+Xgrid pcc 0 Infbus
++ Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
+
+* Converter with the grid impedance embedded: Lg = 1/(SCR*sqrt(1+rho^2)), Rg = rho*Lg.
+Xgfl pcc 0 GFL_C_F_L KpPll=0.2 KiPll=0.2 K1={K1} Id2={Id2}
++ Lg={1/(SCR*sqrt(1+rho^2))} Rg={rho/(SCR*sqrt(1+rho^2))}
++ Idref={Pref} Iqref={-Qref}
+
+.tran 0.1m 1 0 10m
+.end

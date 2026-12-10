@@ -1,0 +1,25 @@
+SMIB · SG (netlist)
+* Synchronous generator (Kundur Example 4.1, AVR) with a terminal capacitor on an infinite bus
+* through the grid branch Rg + jLg.
+.options sbase=8100 freq=50 units=pu method=radau reltol=1e-4 abstol=1e-6 residualtol=1e-7
+.param SCR=2 rho=0.25 Ka=0.5 Vf0=1 Vdref=1.2812 faultVoltage=0.2
++ faultStart_s=0.10 faultComplete_s=0.101 recoveryStart_s=0.20 recoveryComplete_s=0.201
+
+* Generator at the PCC. SG is rated at 60 Hz by default; Rfd, R1d and R1q are its rotor
+* resistances for the same open-circuit time constants at 50 Hz (SG(..., frequency_Hz=50)).
+Xsg pcc 0 SG Ka={Ka} Vf0={Vf0}
++ Rfd=0.0007261049026225609 R1d=0.03410463066254901 R1q=0.07805970255222364
++ Pref=0 Vdref={Vdref} Vqref=0 wref=1
+
+* Terminal capacitor (the bus's voltage port).
+Cpcc pcc 0 0.068
+
+* Grid branch: Lg = 1/(SCR*sqrt(1+rho^2)), Rg = rho*Lg.
+Lgrid pcc inf {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
+
+* Infinite bus with a voltage dip from faultStart_s to recoveryStart_s.
+Xgrid inf 0 Infbus
++ Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
+
+.tran 2m 0.4 0 10m
+.end

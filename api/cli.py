@@ -1,7 +1,6 @@
 """Resident line-delimited JSON service for the VS Code extension."""
 
 import argparse
-import json
 import queue
 import sys
 import threading
@@ -11,6 +10,7 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
+import orjson
 
 from .. import systems as _systems
 from ..core import System
@@ -50,7 +50,7 @@ class CLI:
         self.systemName = ""
         self.parameters: dict[str, Any] = {}
         self.options: dict[str, Any] = {}
-        self.modelKey = ""
+        self.modelKey = b""
         self.operatingPoint = None
         self.running = True
         self.correcting = False  # an RMS+Delta correction runs after its response was sent
@@ -78,7 +78,7 @@ class CLI:
         def readStdin() -> None:
             for line in sys.stdin:
                 try:
-                    method = json.loads(line).get("method")
+                    method = orjson.loads(line).get("method")
                     # A new request also ends a running RMS+Delta correction.
                     if method == "simulation.stop" or (self.correcting and method != "layout.save"):
                         System.stopRequest.set()
@@ -94,7 +94,7 @@ class CLI:
                 break
             request = None
             try:
-                request = json.loads(line)
+                request = orjson.loads(line)
                 self.dispatch(request)
                 if not self.running:
                     break
@@ -218,12 +218,10 @@ class CLI:
             name: value for name, value in options.items()
             if name not in ("RunTimeDomain", "RunSmallSignal", "RunInteractionAnalysis")
         }
-        modelKey = json.dumps(
-            self.outputJsonFactory.jsonSafe({
-                "systemName": systemName,
-                "parameters": parameters,
-                "options": modelOptions,
-            }), sort_keys=True,
+        modelKey = orjson.dumps(
+            {"systemName": systemName, "parameters": parameters, "options": modelOptions},
+            default=OutputJsonFactory.jsonSafe,
+            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS,
         )
         if self.system is None or modelKey != self.modelKey:
             entry = self.registry.systems.get(systemName)
@@ -401,10 +399,13 @@ class CLI:
                     + ", ".join(f"{key}={value}" for key, value in solver.items())
                     + f"; breakpoints {list(self.options['Breakpoints_s'])}")
         started = perf_counter()
-        self.system.outputJsonFactory.beginSimulation(requestId)
+        # "stream": false sends no chunks; the extension reads the waveforms from the snapshot.
+        streaming = params.get("stream", True) is not False
+        if streaming:
+            self.system.outputJsonFactory.beginSimulation(requestId)
         self.outputJsonFactory.writeEvent(
             "simulation.started", requestId,
-            systemName=self.systemName, sampleCount=time_s.size,
+            systemName=self.systemName, sampleCount=time_s.size, streaming=streaming,
         )
         try:
             simulation = self.system.simulate(
@@ -476,10 +477,13 @@ class CLI:
         self.status("rms", f"simulating {time_s[0]:g} to {time_s[-1]:g} s, {time_s.size} samples")
         # The extension replaces its RMS result with a live one when the run starts.
         factory.heldRMS = None
-        factory.beginSimulation(requestId, kind="rms")
+        # "stream": false sends no chunks; the extension reads the waveforms from the snapshot.
+        streaming = params.get("stream", True) is not False
+        if streaming:
+            factory.beginSimulation(requestId, kind="rms")
         self.outputJsonFactory.writeEvent(
             "rms.started", requestId,
-            systemName=self.systemName, sampleCount=time_s.size,
+            systemName=self.systemName, sampleCount=time_s.size, streaming=streaming,
         )
         try:
             rms = self.system.simulateRMS(

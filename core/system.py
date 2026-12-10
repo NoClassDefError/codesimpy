@@ -419,10 +419,15 @@ class System(ABC):
                 f"solver settings managed by System: {', '.join(sorted(reserved))}"
             )
         self.rlGrid.refreshParameters()
+        streamed: dict[str, Any] = {}
         state, time_s, events = self.integrate(
-            time_s, InitialState, references, solverSettings, Breakpoints_s,
+            time_s, InitialState, references, solverSettings, Breakpoints_s, streamed,
         )
-        networkSignals = self.calculateNetworkSignals(time_s, state, references)
+        # Reuse the network signals of the streamed chunks when they cover every sample.
+        if streamed and len(streamed["referenceTrace"]) == time_s.size:
+            networkSignals = streamed
+        else:
+            networkSignals = self.calculateNetworkSignals(time_s, state, references)
         signals = self.calculateSignals(time_s, state, networkSignals)
         result = {
             "time_s": time_s, "state": state, "stateNames": self.stateNames,
@@ -441,7 +446,14 @@ class System(ABC):
     def integrate(
         self, time_s: Any, initialState: Any, references: Any,
         solverSettings: Mapping[str, Any], breakpoints_s: Any = (),
+        streamedNetworkSignals: dict[str, Any] | None = None,
     ):
+        """Integrate over ``time_s``; returns ``(state, time_s, events)``.
+
+        While streaming, every chunk needs its network signals; with ``streamedNetworkSignals``
+        (a dict) they are joined into it, covering the returned ``time_s``, so the caller need
+        not compute them again.
+        """
         time_s = np.asarray(time_s, dtype=float).reshape(-1)
         initialState = np.asarray(initialState, dtype=float).reshape(-1).copy()
         # The model is 2*pi-periodic in the angle states: keep them in [-pi, pi) at every
@@ -459,6 +471,7 @@ class System(ABC):
         events = {"name": [], "time_s": [], "state": []}
         chunkStart = 0
         wBase = 2 * np.pi * self.base["frequency_Hz"]
+        chunkNetworkSignals: list[dict[str, Any]] = []
 
         def derivative(t: float, value: np.ndarray) -> np.ndarray:
             if self.stopRequest.is_set():
@@ -474,6 +487,7 @@ class System(ABC):
             networkSignals = self.calculateNetworkSignals(
                 chunkTime, chunkState, references
             )
+            chunkNetworkSignals.append(networkSignals)
             signals = self.calculateSignals(chunkTime, chunkState, networkSignals)
             self.outputJsonFactory.writeSimulationChunk(
                 chunkTime, chunkState, signals
@@ -482,12 +496,14 @@ class System(ABC):
         eventPending = self.eventStartTime_s is not None
         eventStart = [] if self.eventStartTime_s is None else [self.eventStartTime_s]
         boundaries = np.r_[breakpoints, eventStart, time_s[-1]]
-        if self.outputJsonFactory.streaming:
-            # Every chunk end restarts solve_ivp (step size re-selected from scratch), so
-            # stream about 40 updates per run rather than a fixed, small sample count.
-            chunkSize = max(1, int(self.outputJsonFactory.chunkSize), time_s.size // 40)
-            chunkEnds = np.arange(chunkSize - 1, time_s.size, chunkSize)
-            boundaries = np.r_[boundaries, time_s[chunkEnds]]
+        # Every chunk end restarts solve_ivp, streaming or not: about 40 per run. A restart
+        # re-evaluates the Jacobian and re-selects the step size; one long Radau call keeps
+        # a stale Jacobian and small steps after a transient (CIGRE4: 22637 steps in one
+        # call after the fault vs 11972 restarted). Streamed chunks end at the same samples,
+        # so a run gives the same result with and without streaming.
+        chunkSize = max(1, int(self.outputJsonFactory.chunkSize), time_s.size // 40)
+        chunkEnds = np.arange(chunkSize - 1, time_s.size, chunkSize)
+        boundaries = np.r_[boundaries, time_s[chunkEnds]]
         boundaries = np.unique(boundaries)
         boundaries = boundaries[
             np.isfinite(boundaries)
@@ -574,6 +590,13 @@ class System(ABC):
             time_s, state = time_s[:nextOutput], state[:nextOutput]
         if self.outputJsonFactory.streaming and chunkStart < time_s.size:
             emitChunk(chunkStart, time_s.size)
+        if streamedNetworkSignals is not None and chunkNetworkSignals:
+            # The chunks are contiguous from the first sample to the last one kept.
+            streamedNetworkSignals.update({
+                key: np.concatenate([chunk[key] for chunk in chunkNetworkSignals])
+                if isinstance(value, np.ndarray) else value
+                for key, value in chunkNetworkSignals[0].items()
+            })
         return state, time_s, events
 
     # ------------------------------------------------------------------ RMS
@@ -774,10 +797,12 @@ class System(ABC):
         residualNorm = np.zeros(time_s.size)
         xd = x0[d].copy()
         chunkStart = nextOutput = 0
+        chunkNetworkSignals: list[dict[str, Any]] = []
 
         def emitChunk(start: int, stop: int) -> None:
             chunkTime, chunkState = time_s[start:stop], state[start:stop]
             networkSignals = self.calculateNetworkSignals(chunkTime, chunkState, references)
+            chunkNetworkSignals.append(networkSignals)
             self.outputJsonFactory.writeSimulationChunk(
                 chunkTime, chunkState,
                 self.calculateSignals(chunkTime, chunkState, networkSignals),
@@ -833,12 +858,23 @@ class System(ABC):
             if inside.size:
                 nextOutput = max(nextOutput, int(inside[-1]) + 1)
             if streaming:
-                while nextOutput - chunkStart >= chunkSize:
+                # The next interval solves its first sample (time_s == stop) again and
+                # overwrites it: hold that sample back so every streamed sample is final.
+                while nextOutput - 1 - chunkStart >= chunkSize:
                     emitChunk(chunkStart, chunkStart + chunkSize)
                     chunkStart += chunkSize
         if streaming and chunkStart < time_s.size:
             emitChunk(chunkStart, time_s.size)
-        networkSignals = self.calculateNetworkSignals(time_s, state, references)
+        # Reuse the network signals of the streamed chunks (contiguous from the first sample)
+        # when they cover every sample kept.
+        if chunkNetworkSignals and sum(len(chunk["referenceTrace"]) for chunk in chunkNetworkSignals) == time_s.size:
+            networkSignals = {
+                key: np.concatenate([chunk[key] for chunk in chunkNetworkSignals])
+                if isinstance(value, np.ndarray) else value
+                for key, value in chunkNetworkSignals[0].items()
+            }
+        else:
+            networkSignals = self.calculateNetworkSignals(time_s, state, references)
         signals = self.calculateSignals(time_s, state, networkSignals)
         return {
             "model": "RMS", "time_s": time_s, "state": state, "stateNames": self.stateNames,
@@ -984,21 +1020,23 @@ class System(ABC):
         return 1.0
 
     def calculateNetworkSignals(self, time_s: Any, state: Any, references: Any) -> dict[str, Any]:
-        state, time_s = np.asarray(state), np.asarray(time_s)
+        state, time_s = np.asarray(state, dtype=float), np.asarray(time_s)
         sampleCount, grid = state.shape[0], self.rlGrid
-        voltage = np.zeros((sampleCount, grid.n), complex)
-        branch = np.zeros((sampleCount, grid.b), complex)
-        current = np.zeros((sampleCount, grid.n), complex)
-        floatingVoltage = np.zeros((sampleCount, len(grid.floatingNodes)), complex)
-        floatingBranch = np.zeros((sampleCount, len(grid.floatingColumns)), complex)
-        referenceTrace = np.zeros((sampleCount, len(references)))
-        for sampleIndex in range(sampleCount):
-            referenceTrace[sampleIndex] = self.getReference(time_s[sampleIndex], references)
-            # g = [ib, vn, deviceCurrent, v_floating, i_floating], as complex pairs.
-            value = grid.g_core(state[sampleIndex], referenceTrace[sampleIndex])
-            value = value.reshape(-1, 2)[:, 0] + 1j * value.reshape(-1, 2)[:, 1]
-            stops = np.cumsum([grid.b, grid.n, grid.n, len(grid.floatingNodes)])
-            branch[sampleIndex], voltage[sampleIndex], current[sampleIndex],                 floatingVoltage[sampleIndex], floatingBranch[sampleIndex] = np.split(value, stops)
+        referenceTrace = np.array(
+            [self.getReference(time, references) for time in time_s], dtype=float,
+        ).reshape(sampleCount, len(references))
+        # g = [ib, vn, deviceCurrent, v_floating, i_floating], as complex pairs.
+        width = 2 * (grid.b + 2 * grid.n + len(grid.floatingNodes) + len(grid.floatingColumns))
+        try:  # every sample in one call of the compiled outputs
+            value = grid.g_core(state, referenceTrace)
+            if value.shape != (sampleCount, width):
+                raise ValueError("unexpected output shape")
+        except (ValueError, TypeError):  # outputs that do not broadcast: one sample at a time
+            value = np.array([grid.g_core(state[i], referenceTrace[i]) for i in range(sampleCount)],
+                             dtype=float).reshape(sampleCount, width)
+        value = value[:, 0::2] + 1j * value[:, 1::2]
+        stops = np.cumsum([grid.b, grid.n, grid.n, len(grid.floatingNodes)])
+        branch, voltage, current, floatingVoltage, floatingBranch = np.split(value, stops, axis=1)
         injection = branch @ grid.A.T
         voltageDeviceCurrent = injection - current
         return {

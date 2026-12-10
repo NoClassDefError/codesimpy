@@ -635,12 +635,12 @@ Xgrid inf 0 Infbus
 (guide-n-tran)=
 ### Step 6 — Simulation settings
 
-`.tran tstep tstop [0 [tmax]]` sets the output step, the end time and optionally the maximum solver step. `.options reltol= abstol= method=` set the solver.
+`.tran tstep tstop [0 [tmax]]` sets the output step, the end time and optionally the maximum solver step. `.options reltol= abstol= method=` set the solver. Converter models are stiff (fast current loops, small filter capacitors), so `radau` with its symbolic Jacobian is the usual choice; with it the maximum step can be large (10 ms), as the tolerances, not the step limit, keep it accurate.
 
 ```{code} spice
 :caption: my_smib.cir — simulation
-.tran 0.1m 2
-.options reltol=1e-6 abstol=1e-9
+.tran 0.1m 2 0 10m
+.options method=radau reltol=1e-4 abstol=1e-6
 ```
 
 (guide-n-signals)=
@@ -675,9 +675,9 @@ Xgrid inf 0 Infbus
 ```{code} spice
 :caption: codesimpy/systems/SMIB_NL__GFM_A_C_L.cir
 SMIB · GFM_A_C_L (netlist)
-* GFM_A_C_L on an infinite bus through the grid branch Rg + jLg: the netlist
-* twin of SMIB__GFM_A_C_L (time-based clearing), written in docs/guide.md.
-.options sbase=8100 freq=50 units=pu
+* GFM_A_C_L on an infinite bus through the grid branch Rg + jLg, with time-based
+* clearing; the example of docs/guide.md.
+.options sbase=8100 freq=50 units=pu method=radau reltol=1e-4 abstol=1e-6 residualtol=1e-4
 .param SCR=2 rho=0.1 faultVoltage=0.5
 + faultStart_s=0.2 faultComplete_s=0.201 recoveryStart_s=1 recoveryComplete_s=1.001
 
@@ -692,8 +692,7 @@ Lgrid pcc inf {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
 Xgrid inf 0 Infbus
 + Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
 
-.tran 0.1m 2
-.options reltol=1e-6 abstol=1e-9
+.tran 0.1m 2 0 10m
 .probe tran delta=par('@xvsg[delta]') Ppcc=par('P(pcc)') Vpcc=vm(pcc)
 .end
 ```

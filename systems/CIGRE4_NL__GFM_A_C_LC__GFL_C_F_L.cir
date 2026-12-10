@@ -1,0 +1,43 @@
+CIGRE4 (netlist) · GFM_A_C_LC at bus 9 + GFL_C_F_L at bus 7, four-node reduction of the CIGRE MV feeder
+* The p261030 tier-A benchmark, per unit on 25 MVA / 20 kV. CIGRE buses 7, 8
+* and 9 are kept; the upstream feeder is an infinite bus behind one series equivalent of the
+* source-1-2-3-8 corridor. Loads and laterals are omitted. Line charging is lumped as half the line
+* capacitance at each end bus (bus 9: inside the GFM as its C, on the GFM base).
+.options sbase=25meg vbase=20k freq=50 units=pu method=radau reltol=1e-4 abstol=1e-6 residualtol=1e-4
+
+* Fault at the infinite bus, cleared at a fixed time.
+.param faultStart_s=0.10 faultComplete_s=0.101 recoveryStart_s=0.25 recoveryComplete_s=0.2501 faultVoltage=0.1
++ GFLPref=1 GFLQref=0 VSGPref=1 VSGVref=1.1 VSGwref=1
+* Upstream equivalent: gridImpedanceScale multiplies its R and L (>1 weakens the grid); gridRX > 0
+* sets its R/X at constant |Z| (0 keeps the CIGRE value, about 0.53).
++ gridImpedanceScale=1 gridRX=0
++ Rup0={0.00049751859510499465+0.001+0.08830125+0.13840125+0.04070625}
++ Lup0={0.0049751859510499463+0.12+0.126195+0.197795+0.058175}
++ Zup={gridImpedanceScale*hypot(Rup0, Lup0)}
++ Lup={gridRX > 0 ? Zup/hypot(gridRX, 1) : gridImpedanceScale*Lup0}
++ Rup={gridRX > 0 ? gridRX*Zup/hypot(gridRX, 1) : gridImpedanceScale*Rup0}
+
+* Upstream grid: infinite bus with the fault voltage profile.
+Xsource inf 0 Infbus kA=100
++ Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
+
+* Bus line-charging capacitances: bus 7 half of 7-8; bus 8 half of the upstream corridor, 7-8 and 8-9.
+C7 7 0 0.00063450648
+C8 8 0 0.00400081032
+* GFL current references on its own base: Iqref = -GFLQref, so Q = V * GFLQref.
+Xgfl 7 0 GFL_C_F_L Sb=1.5meg L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02
++ Idref={GFLPref} Iqref={-GFLQref}
+* GFM capacitor: half of the 8-9 charging, on the 5 MVA GFM base.
+Xvsg 9 0 GFM_A_C_LC Sb=5meg Lv=0.3 Rv=0.1 Lf=0.07 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5
++ C=0.0006079104 Pref={VSGPref} Vref={VSGVref} wref={VSGwref}
+
+* Lines
+Lup inf 8 {Lup} R={Rup}
+R7_8 7 8 0.052291875
+L7_8 7 8 0.0747325
+R8_9 8 9 0.01002
+L8_9 8 9 0.01432
+
+.tran 0.1m 1 0 10m
+.probe tran delta=par('wrap(@xvsg[delta])')
+.end

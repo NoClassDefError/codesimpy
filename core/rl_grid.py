@@ -1107,7 +1107,19 @@ class RLGrid:
     def _wrap(self, function: Any, matrix: bool = False):
         """Bind a compiled function to this grid's current parameter values."""
         def numeric(state: Any, *reference: Any):
-            stateValues = np.asarray(state, dtype=float).reshape(-1)
+            stateValues = np.asarray(state, dtype=float)
+            if stateValues.ndim == 2 and not matrix:
+                # Samples x states with samples x references: one call for every sample,
+                # returning samples x outputs. Raises ValueError (or TypeError) when the
+                # compiled outputs do not broadcast over samples (e.g. constant entries).
+                samples = stateValues.shape[0]
+                referenceValues = np.asarray(reference[0], dtype=float).reshape(samples, len(self.u))
+                result = np.asarray(function(*stateValues.T, *referenceValues.T,
+                                             *self.parameterMap["parameterValues"]), dtype=float)
+                if result.ndim == 0 or result.shape[-1] != samples:
+                    raise ValueError("compiled outputs do not broadcast over samples")
+                return result.reshape(-1, samples).T
+            stateValues = stateValues.reshape(-1)
             if len(reference) == 1 and np.asarray(reference[0]).size == len(self.u):
                 referenceValues = np.asarray(reference[0], dtype=float).reshape(-1)
             else:

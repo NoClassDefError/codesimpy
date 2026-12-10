@@ -6,7 +6,6 @@ written by :class:`~codesimpy.api.output_mat_factory.OutputMatFactory`."""
 
 from __future__ import annotations
 
-import json
 import inspect
 import re
 import sys
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import orjson
 import sympy as sp
 
 
@@ -56,41 +56,23 @@ class OutputJsonFactory:
     @staticmethod
     def _parameter(parameterId: str, label: str, value: Any, unit: str = "", group: str = ""):
         """[snapshot] Convert one model parameter to the snapshot schema."""
-        return {"id": parameterId, "label": label, "value": OutputJsonFactory.jsonSafe(value), "unit": unit, "group": group}
+        return {"id": parameterId, "label": label, "value": value, "unit": unit, "group": group}
 
     @staticmethod
     def jsonSafe(value: Any) -> Any:
-        """[shared] Convert Python and NumPy values to JSON-safe values."""
-        if isinstance(value, np.ndarray):
-            if np.iscomplexobj(value):
-                return {
-                    "real": OutputJsonFactory.jsonSafe(value.real),
-                    "imaginary": OutputJsonFactory.jsonSafe(value.imag),
-                    "magnitude": OutputJsonFactory.jsonSafe(np.abs(value)),
-                }
-            return OutputJsonFactory.jsonSafe(value.tolist())
-        if isinstance(value, np.generic):
-            value = value.item()
-        if isinstance(value, float) and not np.isfinite(value):
-            return None
-        if isinstance(value, complex):
-            return {"real": value.real, "imaginary": value.imag, "magnitude": abs(value)}
-        if isinstance(value, dict):
-            return {str(key): OutputJsonFactory.jsonSafe(item) for key, item in value.items()}
-        if isinstance(value, list) and value and type(value[0]) is float:
-            # Fast path for signal traces: a flat list of finite floats is
-            # already JSON-safe (walking millions of items one by one is slow).
-            try:
-                array = np.asarray(value, dtype=float)
-            except (TypeError, ValueError):
-                array = None
-            if array is not None and array.ndim == 1 and np.isfinite(array).all():
-                return value
-        if isinstance(value, (list, tuple)):
-            return [OutputJsonFactory.jsonSafe(item) for item in value]
+        """[shared] orjson ``default``: the values orjson does not write itself.
+
+        Complex numbers and arrays become ``{real, imaginary, magnitude}``, arrays orjson
+        cannot take (non-contiguous, object dtype) lists, callables their names, anything
+        else its text. orjson writes the result, calling this again where needed.
+        """
+        if isinstance(value, (np.ndarray, complex, np.complexfloating)) and np.iscomplexobj(value):
+            return {"real": np.real(value), "imaginary": np.imag(value), "magnitude": np.abs(value)}
+        if isinstance(value, (np.ndarray, np.generic)):
+            return value.tolist()
         if callable(value):
             return getattr(value, "__name__", repr(value))
-        return value
+        return str(value)
 
     def beginSimulation(self, requestId: Any, kind: str = "simulation") -> None:
         """[stdout] Start associating streamed chunks with one request.
@@ -139,9 +121,24 @@ class OutputJsonFactory:
         self.writeStdout({"type": eventType, "requestId": requestId, **payload})
 
     def writeStdout(self, value: Any) -> None:
-        """[stdout] Emit one line-delimited JSON message and flush it immediately."""
-        sys.stdout.write(json.dumps(self.jsonSafe(value), ensure_ascii=False, allow_nan=False) + "\n")
-        sys.stdout.flush()
+        """[stdout] Emit one line-delimited JSON message and flush it immediately.
+
+        orjson writes NumPy arrays directly and NaN/infinities as ``null``; values it cannot
+        write itself (complex numbers and arrays, callables, object arrays) go through
+        :meth:`jsonSafe`.
+        """
+        line = orjson.dumps(
+            value, default=self.jsonSafe,
+            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS | orjson.OPT_APPEND_NEWLINE,
+        )
+        stream = getattr(sys.stdout, "buffer", None)
+        if stream is None:  # a text-only stdout (tests, notebooks)
+            sys.stdout.write(line.decode("utf-8"))
+            sys.stdout.flush()
+            return
+        sys.stdout.flush()  # text written before stays before
+        stream.write(line)
+        stream.flush()
 
     def describeDevice(self, device: Any) -> dict[str, Any]:
         """[snapshot] Describe one device for the frontend model graph."""
@@ -277,13 +274,13 @@ class OutputJsonFactory:
             **({} if simulationRestored else {
                 "signals": self.cachedSignals(simulation, busIds),
                 "simulationData": ({
-                    "time_s": self.jsonSafe(simulation["time_s"]),
+                    "time_s": simulation["time_s"],
                     "referenceNames": simulation.get("referenceNames", self.system.referenceNames),
-                    "referenceTrace": self.jsonSafe(simulation["referenceTrace"]),
+                    "referenceTrace": simulation["referenceTrace"],
                 } if "state" in simulation and "referenceTrace" in simulation else {}),
             }),
             # Netlist .meas results ({name: value}; None when a measurement failed).
-            "measurements": self.jsonSafe(simulation.get("measurements", {})),
+            "measurements": simulation.get("measurements", {}),
             "smallSignal": self.latestSmallSignal,
             "interactionAnalysis": self.latestInteractionAnalysis,
             "rmsSimulation": self.latestRMS,
@@ -385,8 +382,8 @@ class OutputJsonFactory:
             "simulationTime_s": rms.get("simulationTime_s"),
             "differentialStateNames": list(rms.get("differentialStateNames", [])),
             "algebraicStateNames": list(rms.get("algebraicStateNames", [])),
-            "time_s": self.jsonSafe(np.asarray(rms["time_s"], dtype=float)),
-            "algebraicResidual": self.jsonSafe(residual),
+            "time_s": np.asarray(rms["time_s"], dtype=float),
+            "algebraicResidual": residual,
             "maxAlgebraicResidual": float(residual.max()) if residual.size else 0.0,
             "signals": [],
         }
@@ -395,7 +392,7 @@ class OutputJsonFactory:
             result.update({
                 "cutoff_Hz": corrected.get("cutoff_Hz"),
                 "correctionTime_s": corrected.get("simulationTime_s"),
-                "quasiStaticModeCount": self.jsonSafe(quasiStatic),
+                "quasiStaticModeCount": quasiStatic,
                 "maxQuasiStaticModeCount": int(quasiStatic.max()) if quasiStatic.size else 0,
             })
         return result
@@ -615,9 +612,9 @@ class OutputJsonFactory:
             "parameterName": str(analysis.get("gridParameterName", "")),
             "parameterValue": (float(analysis["gridParameterValue"])
                                if "gridParameterValue" in analysis else None),
-            "partition": partition.tolist(),
+            "partition": partition,
             "partitionStateNames": partitionStateNames,
-            "blockStarts": blockStarts.tolist(), "blocks": blocks,
+            "blockStarts": blockStarts, "blocks": blocks,
             "maskedRows": list(maskRows), "maskedColumns": list(maskColumns),
             "estimatedShift": (self.complexPoint(analysis["estimatedShift"])
                                if "estimatedShift" in analysis else None),
@@ -644,8 +641,8 @@ class OutputJsonFactory:
         return {
             "rowLabels": list(map(str, rowLabels)),
             "columnLabels": list(map(str, columnLabels)),
-            "real": matrix.real.tolist(), "imaginary": matrix.imag.tolist(),
-            "magnitude": np.abs(matrix).tolist(),
+            "real": matrix.real, "imaginary": matrix.imag,
+            "magnitude": np.abs(matrix),
         }
 
     def buildSignals(self, simulation: dict[str, Any], busIds: list[str] | None = None,
@@ -775,8 +772,8 @@ class OutputJsonFactory:
             return {**signal, "source": source}
         return {
             **signal,
-            "time": np.asarray(time, dtype=float).reshape(-1).tolist(),
-            "values": np.real(np.asarray(values)).reshape(-1).astype(float).tolist(),
+            "time": np.asarray(time, dtype=float).reshape(-1),
+            "values": np.real(np.asarray(values)).reshape(-1).astype(float),
         }
 
     @staticmethod

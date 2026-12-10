@@ -3,10 +3,10 @@
 Users mark a system class with :func:`system`::
 
     from codesimpy import system
-    from codesimpy.systems import SMIB__GFL_C_F_L
+    from codesimpy.systems import SMIB_NL__GFL_C_F_L
 
     @system(id="MySMIB", label="SMIB · my variant")
-    class MySMIB(SMIB__GFL_C_F_L):
+    class MySMIB(SMIB_NL__GFL_C_F_L):
         ...
 
 :meth:`Registry.discover` (alias :func:`discover`) imports the decorated files of a

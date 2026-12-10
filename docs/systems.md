@@ -2,12 +2,12 @@
 title: System reference
 ---
 
-How CodeSim assembles devices into a network, and every runnable system in `codesimpy/systems`: topology, network data, devices and their settings, references, disturbances and fault-clearing logic. Device equations are on the [component reference](./components.md).
+How CodeSim assembles devices into a network, and every built-in system: the netlists (`.cir`) in `codesimpy/systems`, with topology, network data, devices and their settings, references, disturbances and fault-clearing logic. Device equations are on the [component reference](./components.md).
 
 (sys-network)=
 ## 1. Network model
 
-Every system is a `System` subclass that builds a list of devices and an RL network and hands them to `RLGrid`. Units, frames and port conventions are those of the [component reference](#cmp-conventions): per unit of the system base, normalized time $\tau=\omega_b t$, stationary $\alpha\beta$ frame, generator convention.
+Every built-in system is a netlist that `NetlistSystem` turns into a list of devices and an RL network for `RLGrid` (see the [guide](./guide.md) for the netlist syntax). Units, frames and port conventions are those of the [component reference](#cmp-conventions): per unit of the system base, normalized time $\tau=\omega_b t$, stationary $\alpha\beta$ frame, generator convention.
 
 (sys-rlgrid)=
 ### 1.1 Branch and bus equations
@@ -52,7 +52,7 @@ All systems are disturbed through the amplitude reference $A_{ref}(t)$ of the in
 
 #### Time-based profile
 
-Piecewise-linear through the breakpoints (used by every system in `"time"` mode):
+Piecewise-linear through the breakpoints (the `Aref=PWL(...)` of the infinite bus):
 
 $$
 A_{ref}(t)=\operatorname{interp}\Big(t;\;
@@ -63,7 +63,7 @@ with $t_{fs}$=`faultStart_s`, $t_{fc}$=`faultComplete_s`, $t_{rs}$=`recoveryStar
 
 #### Angle-based clearing
 
-With `clearMode = "angle"` the fault is cleared when the GFM load angle reaches a target, found by the integrator's event detection after an eligibility time; the detected time $t_{clr}$ is stored as `eventTime_s` and returned as `clearingTime_s`.
+A `.meas tran ... WHEN` card clears the fault when the GFM load angle reaches a target, found by the integrator's event detection after an eligibility time (`FROM=`); the detected time $t_{clr}$ is the `.meas` name used as a PWL time, stored as `eventTime_s` and returned as `clearingTime_s`.
 
 :::{list-table}
 :header-rows: 1
@@ -73,19 +73,19 @@ With `clearMode = "angle"` the fault is cleared when the GFM load angle reaches 
   - Direction
   - Eligible from
   - Voltage after detection
-* - SMIB GFMs
-  - $\sin\!\big((x_{clr}-\theta_{clr})/2\big)$, $x_{clr}$ = `clearingState` (default $\delta$), $\theta_{clr}$ = `clearAngle_rad`
-  - either
-  - $t_{fs}$ + `minimumFaultDuration_s`
-  - ramps back to 1 over $t_{rc}-t_{rs}$
-* - CIGRE14 / CIGRE4
+* - SMIB GFM ([guide, step 8](./guide.md))
+  - $\sin\!\big((\delta-\theta_{clr})/2\big)$, $\theta_{clr}$ = `clearAngle`
+  - `CROSS=1`
+  - $t_{fs}$ + `minimumFault`
+  - ramps back to 1
+* - CIGRE14 (its default)
   - $0$ if $\delta_w\in(\theta_{lo},\theta_{up})$, else $\min(\delta_w-\theta_{lo},\theta_{up}-\delta_w)$; $\delta_w$ = $\delta$ wrapped to $(-\pi,\pi]$
   - rising
-  - `angleClearEligible_s`
+  - `RISE=1`, from `angleClearEligible_s`
   - steps back to 1
 :::
 
-For the SMIB GFMs the reference is $A_{ref}=1-(1-V_f)\,\operatorname{clip}\!\big(\tfrac{t-t_{fs}}{t_{fc}-t_{fs}},0,1\big)+(1-V_f)\,\operatorname{clip}\!\big(\tfrac{t-t_{clr}}{t_{rc}-t_{rs}},0,1\big)$ with $t_{clr}=t_{rs}$ in time mode. For CIGRE in angle mode, $A_{ref}=V_f$ for $t_{fs}\le t\lt t_{clr}$ and 1 otherwise, with defaults $t_{fs}=0.2$ s, $V_f=0$, window $(-\pi/3,0)$, eligible from 0.25 s.
+With the event, the knots after $t_{fs}$ use $t_{clr}$ in place of $t_{rs}$; knots not reached yet are ignored, so the fault holds until the event. For CIGRE14, $A_{ref}=V_f$ for $t_{fs}\le t\lt t_{clr}$ and 1 otherwise, with defaults $t_{fs}=0.2$ s, $V_f=0$, window $(-\pi/3,0)$, eligible from 0.25 s.
 
 (sys-list)=
 ### 1.5 System list
@@ -97,27 +97,31 @@ For the SMIB GFMs the reference is $A_{ref}=1-(1-V_f)\,\operatorname{clip}\!\big
   - Buses (after reduction)
   - States
   - Units
-* - [`SMIB__GFM_A_C_L`](#sys-smib-gfm-acl)
+* - [`SMIB_NL__GFM_A_C_L`](#sys-smib-gfm-acl)
   - 1
   - 10
-  - GFM, embedded grid branch
-* - [`SMIB__GFL_C_F_L`](#sys-smib-gfl-l)
+  - GFM; PCC reduced exactly
+* - [`SMIB_NL__GFL_C_F_L`](#sys-smib-gfl-l)
   - 1
   - 8
   - GFL, embedded grid impedance
-* - [`SMIB__SG`](#sys-smib-sg)
+* - [`SMIB_NL__SG`](#sys-smib-sg)
   - 2
   - 15
   - synchronous generator + capacitor
-* - [`CIGRE14__GFM_A_C_LC__GFL_C_F_L`](#sys-cigre14)
+* - [`CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L`](#sys-cigre14)
   - 13
   - 92
   - GFM bus 9, GFL bus 7
-* - [`CIGRE4__GFM_A_C_LC__GFL_C_F_L`](#sys-c4-acl-lc)
+* - [`CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L`](#sys-c4-acl-lc)
   - 4
   - 30
   - GFM bus 9, GFL bus 7
 :::
+
+`TEST5_NL__GFM_A_C_L__GFL_C_F_L` tests the reduction of buses without a voltage device; it is described in the [guide](./guide.md) and in its file.
+
+All built-in systems use the solver `radau` (symbolic Jacobian) with `reltol=1e-4 abstol=1e-6` and a maximum step of 10 ms (`.tran tstep tstop 0 10m`): the converter models are stiff, and the tolerances, not the step limit, set the accuracy. TEST5 uses `reltol=1e-6 abstol=1e-8`, as its reduced GFM terminal voltage amplifies integration errors.
 
 (sys-smib)=
 ## 2. SMIB — single unit on an infinite bus
@@ -131,17 +135,17 @@ L_g &= \frac{1}{\mathrm{SCR}\sqrt{1+\rho^2}},\qquad R_g=\rho\,L_g\\
 \end{aligned}
 $$
 
-Depending on the unit, the grid impedance is either a network branch (`SMIB__SG`, whose terminal capacitor is a voltage port) or embedded in the unit (the unit is a current port and the network is a single bus with no branches).
+Depending on the unit, the grid impedance is either a network branch (`SMIB_NL__SG`, whose terminal capacitor is the PCC voltage port; `SMIB_NL__GFM_A_C_L`, whose PCC has no voltage port and is reduced exactly) or embedded in the unit (`SMIB_NL__GFL_C_F_L`: the unit is a current port on the infinite bus, with no branch).
 
 (sys-smib-gfm-acl)=
-### 2.1 SMIB\_\_GFM\_A\_C\_L
+### 2.1 SMIB\_NL\_\_GFM\_A\_C\_L
 
-`systems/smib_gfm_a_c_l.py`
+`systems/SMIB_NL__GFM_A_C_L.cir` (the example of the [guide](./guide.md))
 
-[GFM\_A\_C\_L](#cmp-GFM_A_C_L) has no capacitor, so it is a current port with $R_g+jL_g$ embedded; the network is a single bus with no branch.
+[GFM\_A\_C\_L](#cmp-GFM_A_C_L) has no capacitor, so it is a current port. It is joined to the infinite bus by the grid branch $R_g+jL_g$; the PCC has no voltage device and is removed exactly (`RLGrid.localDAEreduction`), and `V(pcc)`, `P(pcc)` remain available.
 
 ```{code} text
-bus 1 "Infinite bus":  Infbus (V-port)  +  GFM_A_C_L (I-port, embeds Rg + jLg)
+bus "pcc":  GFM_A_C_L (I-port) ──── Rg + jLg ──── bus "inf":  Infbus (V-port)
 ```
 
 #### Parameters
@@ -155,46 +159,28 @@ bus 1 "Infinite bus":  Infbus (V-port)  +  GFM_A_C_L (I-port, embeds Rg + jLg)
 * - `SCR`, `rho`
   - 2, 0.1
   - grid strength and R/X ($L_g=0.4975$, $R_g=0.0498$)
-* - `Pref`, `Vref`, `wref`
-  - 1, 1.1, 1
-  - GFM references
-* - `Lf`, `Rv`, `Lv`
-  - 0.07, 0.05, 0.01
-  - filter and virtual impedance (override the device)
-* - `Imax`, `Kp`, `Kp_cc`, `Ki_cc`
-  - 1.5, 0.05, 20, 5
-  - current limit, droop, current PI
-* - `clearMode`
-  - `"time"`
-  - `"time"` or `"angle"`
 * - `faultStart_s`, `faultComplete_s`
   - 0.2, 0.201
   - fault ramp
 * - `recoveryStart_s`, `recoveryComplete_s`
   - 1.0, 1.001
-  - recovery ramp (time mode)
+  - recovery ramp
 * - `faultVoltage`
   - 0.5
   - residual voltage
-* - `clearAngle_rad`, `clearingState`, `minimumFaultDuration_s`
-  - −π/3, delta, 0.5
-  - angle clearing
-* - `validationTime_s`, `outputStep_s`
-  - 2, 1e-4
-  - run length and output step
 :::
 
-Solver: RK45, rtol 1e-3, atol 1e-5, maximum step $5\times10^{-3}/\omega_b$. The reported PCC voltage is the reconstructed $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$ of the device.
+On the `Xvsg` card: `Lf=0.07 Rv=0.05 Lv=0.01 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5`, references `Pref=1 Vref=1.1 wref=1`. Run: 2 s, output step 0.1 ms. Probes: `delta`, `Ppcc`, `Vpcc`. Angle-based clearing: [guide, step 8](./guide.md).
 
 (sys-smib-gfl-l)=
-### 2.2 SMIB\_\_GFL\_C\_F\_L
+### 2.2 SMIB\_NL\_\_GFL\_C\_F\_L
 
-`systems/smib_gfl_c_f_l.py`
+`systems/SMIB_NL__GFL_C_F_L.cir`
 
 LVRT benchmark: [GFL\_C\_F\_L](#cmp-GFL_C_F_L) with the grid impedance embedded (its PLL measures the reconstructed terminal voltage), on a single infinite bus.
 
 ```{code} text
-bus 1 "PCC / Infinite bus":  Infbus (V-port)  +  GFL_C_F_L (I-port, embeds Rg + jω0Lg)
+bus "pcc" (the infinite bus):  Infbus (V-port)  +  GFL_C_F_L (I-port, embeds Rg + jω0Lg)
 ```
 
 :::{list-table}
@@ -212,23 +198,17 @@ bus 1 "PCC / Infinite bus":  Infbus (V-port)  +  GFL_C_F_L (I-port, embeds Rg + 
 * - `K1`, `Id2`
   - 1, 1.0
   - FRT gain and active current
-* - device overrides
-  - KpPll = KiPll = 0.2
-  -  
-* - fault
-  - 0.3→0.301 to 0.5; 0.6→0.601 back to 1
+* - `faultStart_s` … `recoveryComplete_s`, `faultVoltage`
+  - 0.3, 0.301, 0.6, 0.601; 0.5
   - time profile
-* - `validationTime_s`, `outputStep_s`
-  - 1, 1e-4
-  -  
 :::
 
-Solver: DOP853, rtol 1e-3, atol 1e-5, max step $5\times10^{-3}/\omega_b$. Signals include the reconstructed $v_d,v_q$, P, Q, the FRT blend $m$, the FRT current references, the raw and limited PLL frequency and the PLL angle error $\theta-\theta_{grid}$.
+On the `Xgfl` card: `KpPll=0.2 KiPll=0.2`, $L_g$ and $R_g$ from `SCR` and `rho`. Run: 1 s, output step 0.1 ms, `residualtol=1e-3`. Signals include the reconstructed $v_d,v_q$, P, Q, the FRT blend $m$, the FRT current references, the raw and limited PLL frequency and the PLL angle error $\theta-\theta_{grid}$.
 
 (sys-smib-sg)=
-### 2.3 SMIB\_\_SG
+### 2.3 SMIB\_NL\_\_SG
 
-`systems/smib_sg.py`
+`systems/SMIB_NL__SG.cir`
 
 [Synchronous generator](#cmp-SG) with a terminal capacitor (default $C=0.068$) on an infinite bus.
 
@@ -251,22 +231,21 @@ Solver: DOP853, rtol 1e-3, atol 1e-5, max step $5\times10^{-3}/\omega_b$. Signal
 * - `Vdref`
   - 1.2812
   - AVR set point; $P_{ref}=0$, $V_{q,ref}=0$, $\omega_{ref}=1$
-* - fault
-  - 0.10→0.101 to 0.2; 0.20→0.201 back
+* - `faultStart_s` … `recoveryComplete_s`, `faultVoltage`
+  - 0.10, 0.101, 0.20, 0.201; 0.2
   - time profile
-* - `validationTime_s`, `outputStep_s`, `residualTolerance`
-  - 0.4, 2e-3, 1e-7
-  -  
 :::
+
+Run: 0.4 s, output step 2 ms, `residualtol=1e-7`. The SG model is rated at 60 Hz by default; the `Xsg` card sets its rotor resistances `Rfd`, `R1d`, `R1q` to the values for the same open-circuit time constants at 50 Hz.
 
 **Initialization.** The standard power flow and initialization ([1.3](#sys-pf)), using the SG power-flow equations from the [component reference](#cmp-SG). The generator starts at synchronous speed.
 
 (sys-cigre14)=
 ## 3. CIGRE14 — full CIGRE MV feeder
 
-`systems/cigre14.py` · *base class _CIGRE14*
+`systems/CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir`
 
-`CIGRE14__GFM_A_C_LC__GFL_C_F_L`: the CIGRE medium-voltage benchmark feeder (buses 1–11) fed from an infinite bus, with a GFM at bus 9 and a GFL at bus 7. System base $S_b=25$ MVA, $V_{LL}=20$ kV, 50 Hz; GFM base 5 MVA; GFL base 1.5 MVA.
+`CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L`: the CIGRE medium-voltage benchmark feeder (buses 1–11) fed from an infinite bus, with a GFM at bus 9 and a GFL at bus 7. System base $S_b=25$ MVA, $V_{LL}=20$ kV, 50 Hz; GFM base 5 MVA; GFL base 1.5 MVA.
 
 ```{code} text
 source ─ 1 ─ 2 ─ 3 ─ 4 ─ 5 ─ 6
@@ -383,7 +362,7 @@ Lines are series RL branches; each line's charging capacitance is split half to 
 #### Units
 
 - **GFM at bus 9**: [GFM\_A\_C\_LC](#cmp-GFM_A_C_LC) with $L_v=0.3$, $R_v=0.1$, $L_f=0.07$, $I_{max}=1.5$, $K_p=0.05$, $K_{p,cc}=20$, $K_{i,cc}=5$; references `VSGPref` 1, `VSGVref` 1.1, `VSGwref` 1.
-- **GFL at bus 7**:[GFL\_C\_F\_L](#cmp-GFL_C_F_L) with `GFLLf` 0.07, `GFLKpCc` 0.3, `GFLKiCc` 1, `GFLKpPll` 0.2, `GFLKiPll` 0.02; `GFLPref` 1, `GFLQref` 0. The references are $I_{d,ref}=$`GFLPref`, $I_{q,ref}=-$`GFLQref` (so $Q=V\cdot$`GFLQref`). Optional `GFLVth`, `GFLK1`, `GFLId2`, `GFLImax`.
+- **GFL at bus 7**: [GFL\_C\_F\_L](#cmp-GFL_C_F_L) with `L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02` on its card; parameters `GFLPref` 1, `GFLQref` 0. The references are $I_{d,ref}=$`GFLPref`, $I_{q,ref}=-$`GFLQref` (so $Q=V\cdot$`GFLQref`); other device parameters (`Vth`, `K1`, `Id2`, `Imax`) can be added to the card.
 
 #### Disturbance
 
@@ -391,8 +370,8 @@ Lines are series RL branches; each line's charging capacitance is split half to 
 :header-rows: 1
 
 * - Name
-  - Default (time)
-  - Default (angle)
+  - Time-based clearing
+  - Angle-based clearing (the file's default)
 * - `faultStart_s`, `faultComplete_s`
   - 0.10, 0.101
   - 0.20, 0.201
@@ -410,7 +389,7 @@ Lines are series RL branches; each line's charging capacitance is split half to 
   - 1, 1e-4
 :::
 
-Solver: DOP853, rtol 1e-3, atol 1e-5, max step $5\times10^{-3}/\omega_b$.
+The file holds both schemes: for time-based clearing, use the commented `.param` and `Aref` lines and delete the `.meas` card.
 
 (sys-cigre4)=
 ## 4. CIGRE4 — four-node reduction
@@ -418,7 +397,7 @@ Solver: DOP853, rtol 1e-3, atol 1e-5, max step $5\times10^{-3}/\omega_b$.
 (sys-c4-reduction)=
 ### 4.1 Reduced corridor
 
-`_CIGRE4GFMAdmittance.buildReducedNetwork` keeps buses 7, 8 and 9 of the CIGRE feeder and replaces everything upstream of bus 8 by the infinite bus behind one equivalent branch, the series sum of source–1–2–3–8. All loads and the other laterals are omitted.
+The four-node netlist keeps buses 7, 8 and 9 of the CIGRE feeder and replaces everything upstream of bus 8 by the infinite bus behind one equivalent branch, the series sum of source–1–2–3–8. All loads and the other laterals are omitted.
 
 ```{code} text
 Infinite bus ── Z_up ── 8 ── Z_78 ── 7
@@ -455,14 +434,14 @@ Bus line-charging capacitances (half of each adjacent line): bus 7 0.000635, bus
 
 $$
 \texttt{gridImpedanceScale}=s:\;(R,L)\to(sR,\,sL);\qquad
-          \texttt{gridRX}=\rho:\;L=\frac{|Z_{up}|}{\sqrt{1+\rho^2}},\;R=\rho L\;\text{(same }|Z_{up}|\text{)}.
+          \texttt{gridRX}=\rho>0:\;L=\frac{|Z_{up}|}{\sqrt{1+\rho^2}},\;R=\rho L\;\text{(same }|Z_{up}|\text{)}.
 $$
 
-Common parameters of the CIGRE4 systems are those of [CIGRE14](#sys-cigre14) (bases, GFL settings, references, fault), with max step `maximumStep_tau`$/\omega_b$ = $2\times10^{-3}/\omega_b$.
+`gridRX=0` (the default) keeps the CIGRE R/X. Bases, unit settings and references are those of [CIGRE14](#sys-cigre14); the fault is cleared at a fixed time (0.10→0.101 to 0.1, 0.25→0.2501 back).
 
 (sys-c4-acl-lc)=
-### 4.2 CIGRE4\_\_GFM\_A\_C\_LC\_\_GFL\_C\_F\_L
+### 4.2 CIGRE4\_NL\_\_GFM\_A\_C\_LC\_\_GFL\_C\_F\_L
 
-`systems/cigre4_gfm_a_c_lc.py`
+`systems/CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L.cir`
 
-The four buses of 4.1 with the CIGRE14 units: [GFM\_A\_C\_LC](#cmp-GFM_A_C_LC) as the voltage port of bus 9 (its capacitor is the bus-9 line capacitance, no extra filter capacitor) and [GFL\_C\_F\_L](#cmp-GFL_C_F_L) at bus 7 next to the bus-7 line capacitor; bus 8 has its line capacitor. This is the p261030 tier-A benchmark. Options `gridImpedanceScale` (default 1) and `gridRX` (default None) reshape the upstream equivalent as in 4.1.
+The four buses of 4.1 with the CIGRE14 units: [GFM\_A\_C\_LC](#cmp-GFM_A_C_LC) as the voltage port of bus 9 (its capacitor is the bus-9 line capacitance, no extra filter capacitor) and [GFL\_C\_F\_L](#cmp-GFL_C_F_L) at bus 7 next to the bus-7 line capacitor; bus 8 has its line capacitor. This is the p261030 tier-A benchmark. Parameters `gridImpedanceScale` (default 1) and `gridRX` (default 0) reshape the upstream equivalent as in 4.1.
