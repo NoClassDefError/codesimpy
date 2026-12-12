@@ -413,6 +413,8 @@ class CLI:
                 SolverSettings=self.options["SolverSettings"],
                 Breakpoints_s=self.options["Breakpoints_s"],
                 saveSnapshot=False,
+                # Streamed runs report progress from their chunks; the others need these lines.
+                progress=None if streaming else lambda message: self.status("emt", message),
             )
             self.status("emt", f"simulation finished ({perf_counter() - started:.1f} s) at t = "
                         f"{simulation['time_s'][-1]:g} s; saving the result")

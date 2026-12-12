@@ -1056,18 +1056,30 @@ class NetlistSystem(System):
                             knots = [(cls._codes[a][0], cls._codes[b][0]) for a, b in value]
                             if any(eventName in code.co_names for knot in knots for code in knot):
                                 # Knots at the event time move once the event fires; inf knots are not reached yet.
-                                references[referenceNames[key]] = lambda t, knots=knots: float(np.interp(t, *zip(*[
-                                    (x, y) for x, y in (
-                                        (eval(a, env, {eventName: self.eventTime_s}),
-                                         eval(b, env, {eventName: self.eventTime_s})) for a, b in knots
-                                    ) if np.isfinite(x)
-                                ])))
+                                # They are evaluated again only when the event time changes (the solver calls
+                                # this at every model evaluation).
+                                def currentKnots(knots=knots, cache={}):
+                                    if cache.get("eventTime_s") != self.eventTime_s:
+                                        cache["xy"] = tuple(np.asarray(values, dtype=float) for values in zip(*[
+                                            (x, y) for x, y in (
+                                                (eval(a, env, {eventName: self.eventTime_s}),
+                                                 eval(b, env, {eventName: self.eventTime_s})) for a, b in knots
+                                            ) if np.isfinite(x)
+                                        ]))
+                                        cache["eventTime_s"] = self.eventTime_s
+                                    return cache["xy"]
+                                reference = lambda t, currentKnots=currentKnots: float(np.interp(t, *currentKnots()))
+                                # (xs, ys) now: the compiled integrator interpolates them itself.
+                                reference.knots = currentKnots
+                                references[referenceNames[key]] = reference
                             else:
                                 xs = np.asarray([float(eval(a, env)) for a, _ in knots])
                                 ys = np.asarray([float(eval(b, env)) for _, b in knots])
                                 if np.any(np.diff(xs) < 0):
                                     raise SyntaxError(f"{name}: PWL times of {raw} must not decrease", (file, number, 0, None))
-                                references[referenceNames[key]] = lambda t, xs=xs, ys=ys: float(np.interp(t, xs, ys))
+                                reference = lambda t, xs=xs, ys=ys: float(np.interp(t, xs, ys))
+                                reference.knots = lambda xs=xs, ys=ys: (xs, ys)
+                                references[referenceNames[key]] = reference
                         else:
                             references[referenceNames[key]] = float(eval(cls._codes[value][0], env))
                     elif key in parameterNames:

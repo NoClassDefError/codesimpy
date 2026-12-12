@@ -18,9 +18,13 @@ assumption queries on every rebuilt node, which dominated model construction
 
 from __future__ import annotations
 
+import ast
+import inspect
+import weakref
 from functools import reduce
 from typing import Any, Iterable, Sequence
 
+import numpy as np
 import sympy as sp
 
 Replacements = list[tuple[sp.Symbol, sp.Expr]]
@@ -141,23 +145,26 @@ def cseJacobian(
         rows, symbols=sp.numbered_symbols(prefix, real=True), optimizations="basic",
     )
     replacements = defined + replacements
-    gradients: dict[sp.Symbol, sp.Matrix] = {}
+    # Large systems are sparse: a gradient is a {column: derivative} dict of the variables it
+    # depends on, so each intermediate costs its own nonzeros, not one entry per variable.
+    gradients: dict[sp.Symbol, dict[int, sp.Expr]] = {}
     columnOf = {variable: column for column, variable in enumerate(variables)}
 
-    def gradient(expression: sp.Expr) -> sp.Matrix:
-        # Large systems are sparse: only the variables present have a derivative.
+    def gradient(expression: sp.Expr) -> dict[int, sp.Expr]:
         present = expression.free_symbols
-        row = sp.zeros(1, len(variables))
-        for variable in present & columnOf.keys():
-            row[0, columnOf[variable]] = sp.diff(expression, variable)
+        row = {columnOf[variable]: sp.diff(expression, variable) for variable in present & columnOf.keys()}
         for intermediate in present & gradients.keys():
-            row += sp.diff(expression, intermediate) * gradients[intermediate]
+            derivative = sp.diff(expression, intermediate)
+            for column, entry in gradients[intermediate].items():
+                row[column] = row.get(column, sp.S.Zero) + derivative * entry
         return row
 
     for symbol, expression in replacements:
         gradients[symbol] = gradient(expression)
-    jacobian = sp.Matrix.vstack(*[gradient(expression) for expression in reduced]) \
-        if variables else sp.zeros(len(reduced), 0)
+    jacobian = sp.zeros(len(reduced), len(variables))
+    for i, expression in enumerate(reduced):
+        for column, entry in gradient(expression).items():
+            jacobian[i, column] = entry
     if jacobian.has(sp.Derivative):
         raise ValueError("Jacobian contains unresolved symbolic derivatives")
     return pruneReplacements(replacements, jacobian), sp.ImmutableMatrix(jacobian)
@@ -195,6 +202,69 @@ def expandCse(replacements: Replacements, matrix: sp.MatrixBase) -> sp.Immutable
     for symbol, expression in reversed(replacements):
         expanded = expanded.xreplace({symbol: expression})
     return sp.ImmutableMatrix(expanded)
+
+
+# Generated function -> {sparse: its Numba version}; entries go with the function.
+_NATIVE: "weakref.WeakKeyDictionary[Any, dict[bool, Any]]" = weakref.WeakKeyDictionary()
+
+
+def compileNative(function: Any, stateCount: int, referenceCount: int, sparse: bool = False):
+    """Compile a generated (lambdify) matrix function to machine code with Numba.
+
+    Returns ``native(state, reference, parameters)``, which takes the three arrays instead
+    of one argument per symbol and returns the same 2-D array as ``function``. Interpreted,
+    a call costs tens of microseconds for a few hundred scalar operations; compiled, about
+    one. Division by zero gives inf/nan as in NumPy. The result is cached per function, so
+    systems of the same structure compile once per process. Raises ``RuntimeError`` when
+    the function cannot be compiled.
+
+    With ``sparse``, returns ``(native, rows, columns)``: ``native`` returns a 1-D array of
+    the entries that are not a literal 0, row by row, and ``rows``/``columns`` (int64) give
+    their positions. A large Jacobian is then never stored as a dense matrix.
+    """
+    if sparse in _NATIVE.get(function, {}):
+        return _NATIVE[function][sparse]
+    import numba  # imported here: loading Numba takes a while and only simulations need it
+
+    definition = ast.parse(inspect.getsource(function)).body[0]
+    names = [argument.arg for argument in definition.args.args]
+    returned = definition.body[-1]  # return array([[...], ...])
+    rows = returned.value.args[0].elts if isinstance(returned, ast.Return) else None
+    if not rows or not all(isinstance(row, ast.List) for row in rows):
+        raise RuntimeError("cannot compile the model: unexpected generated code")
+    lines = ["def native(_state_, _reference_, _parameter_):"]
+    for index, name in enumerate(names):
+        if index < stateCount:
+            lines.append(f"    {name} = _state_[{index}]")
+        elif index < stateCount + referenceCount:
+            lines.append(f"    {name} = _reference_[{index - stateCount}]")
+        else:
+            lines.append(f"    {name} = _parameter_[{index - stateCount - referenceCount}]")
+    lines += ["    " + ast.unparse(statement) for statement in definition.body[:-1]]
+    entries = [(i, j, entry) for i, row in enumerate(rows) for j, entry in enumerate(row.elts)
+               if not (isinstance(entry, ast.Constant) and entry.value == 0)]
+    if sparse:
+        lines.append(f"    _out_ = _np_.empty({len(entries)})")
+        lines += [f"    _out_[{k}] = {ast.unparse(entry)}" for k, (_, _, entry) in enumerate(entries)]
+    else:
+        lines.append(f"    _out_ = _np_.zeros(({len(rows)}, {len(rows[0].elts)}))")
+        lines += [f"    _out_[{i}, {j}] = {ast.unparse(entry)}" for i, j, entry in entries]
+    lines.append("    return _out_")
+    code = function.__code__
+    namespace = {name: function.__globals__[name] for name in code.co_names if name in function.__globals__}
+    namespace["_np_"] = np
+    exec("\n".join(lines), namespace)
+    native = numba.njit(namespace["native"], error_model="numpy")
+    parameterCount = len(names) - stateCount - referenceCount
+    try:
+        native(np.ones(stateCount), np.ones(referenceCount), np.ones(parameterCount))  # compile now
+    except Exception as error:
+        raise RuntimeError(f"cannot compile the model with Numba: {error}") from error
+    if sparse:
+        native = (native, np.asarray([i for i, _, _ in entries], dtype=np.int64),
+                  np.asarray([j for _, j, _ in entries], dtype=np.int64))
+    _NATIVE.setdefault(function, {})[sparse] = native
+    return native
 
 
 def lambdifyCse(

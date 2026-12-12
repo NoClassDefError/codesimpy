@@ -19,11 +19,14 @@ from typing import Any
 import numpy as np
 import sympy as sp
 from scipy.integrate import solve_ivp
-from scipy.optimize import least_squares, root
+from scipy.optimize import brentq, least_squares, root
+from scipy.sparse import csc_matrix, identity
+from scipy.sparse.linalg import splu
 
 from .device import Device
 from .rl_grid import _MODEL_CACHE, RLGrid
 from .small_signal_analyzer import SmallSignalAnalyzer
+from .symbolic import _NATIVE, compileNative
 from .transient_voltage_analyzer import TransientVoltageAnalyzer
 
 
@@ -159,6 +162,22 @@ class System(ABC):
                 built = built or stage != "powerflow"
                 grid.progress(f"step {number}/4 done ({perf_counter() - started:.2f} s)")
             self._storeModel()
+            # Machine code of the model and its Jacobian for the simulations (compileNative keeps it
+            # per process), so that a run does not start with a long compile.
+            # The Jacobian is compiled sparse: the simulations use only its nonzeros.
+            natives = [(title, key, sparse) for stage, title, key, sparse in (
+                ("emt", "the model", "fFunction", False), ("linearization", "the Jacobian", "AFunction", True))
+                if stage in stages and key in grid._modelEntry
+                and sparse not in _NATIVE.get(grid._modelEntry[key], {})]
+            for title, key, sparse in natives:
+                started = perf_counter()
+                grid.progress(f"compiling {title} to machine code (Numba)")
+                try:
+                    compileNative(grid._modelEntry[key], len(grid.x), len(grid.u), sparse=sparse)
+                except RuntimeError as error:  # the simulation uses SciPy's finite differences or fails there
+                    warnings.warn(f"{self.name}: {error}", stacklevel=2)
+                    continue
+                grid.progress(f"{title} compiled ({perf_counter() - started:.2f} s)")
         finally:
             grid.progress = previous
         return built
@@ -401,6 +420,7 @@ class System(ABC):
         SolverSettings: Mapping[str, Any] | None = None,
         Breakpoints_s: Any = (),
         ReferenceMap: Any = None, saveSnapshot: bool = True,
+        progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         started = perf_counter()
         time_s = np.asarray(time_s, dtype=float).reshape(-1)
@@ -421,7 +441,7 @@ class System(ABC):
         self.rlGrid.refreshParameters()
         streamed: dict[str, Any] = {}
         state, time_s, events = self.integrate(
-            time_s, InitialState, references, solverSettings, Breakpoints_s, streamed,
+            time_s, InitialState, references, solverSettings, Breakpoints_s, streamed, progress,
         )
         # Reuse the network signals of the streamed chunks when they cover every sample.
         if streamed and len(streamed["referenceTrace"]) == time_s.size:
@@ -447,12 +467,13 @@ class System(ABC):
         self, time_s: Any, initialState: Any, references: Any,
         solverSettings: Mapping[str, Any], breakpoints_s: Any = (),
         streamedNetworkSignals: dict[str, Any] | None = None,
+        progress: Callable[[str], None] | None = None,
     ):
         """Integrate over ``time_s``; returns ``(state, time_s, events)``.
 
         While streaming, every chunk needs its network signals; with ``streamedNetworkSignals``
         (a dict) they are joined into it, covering the returned ``time_s``, so the caller need
-        not compute them again.
+        not compute them again. ``progress`` receives a status line about every 2 s.
         """
         time_s = np.asarray(time_s, dtype=float).reshape(-1)
         initialState = np.asarray(initialState, dtype=float).reshape(-1).copy()
@@ -460,26 +481,23 @@ class System(ABC):
         # restart of the solver and in the stored samples (never inside a solver step).
         theta = self.rlGrid.angleStateIndices
         initialState[theta] = (initialState[theta] + np.pi) % (2 * np.pi) - np.pi
-        breakpoints = np.unique(np.asarray(breakpoints_s, dtype=float).reshape(-1))
-        breakpoints = breakpoints[
-            np.isfinite(breakpoints)
-            & (breakpoints > time_s[0])
-            & (breakpoints < time_s[-1])
-        ]
         state = np.empty((time_s.size, initialState.size)); state[0] = initialState
         currentState, currentTime = initialState.copy(), time_s[0]
         events = {"name": [], "time_s": [], "state": []}
         chunkStart = 0
         wBase = 2 * np.pi * self.base["frequency_Hz"]
         chunkNetworkSignals: list[dict[str, Any]] = []
+        # The solver evaluates the model ~10 times per step: f and the Jacobian below are the
+        # Numba versions of the generated functions.
+        grid = self.rlGrid
+        stateCount, referenceCount = len(grid.x), len(grid.u)
+        fNative = compileNative(grid._modelEntry["fFunction"], stateCount, referenceCount)
+        parameters = grid.parameterMap["parameterValues"]
 
         def derivative(t: float, value: np.ndarray) -> np.ndarray:
             if self.stopRequest.is_set():
                 raise InterruptedError
-            reference = self.getReference(t, references)
-            return wBase * np.asarray(
-                self.rlGrid.f_numeric(value, reference), dtype=float
-            )
+            return wBase * fNative(value, self.getReference(t, references), parameters)[:, 0]
 
         def emitChunk(start: int, stop: int) -> None:
             chunkTime = time_s[start:stop]
@@ -494,23 +512,22 @@ class System(ABC):
             )
 
         eventPending = self.eventStartTime_s is not None
-        eventStart = [] if self.eventStartTime_s is None else [self.eventStartTime_s]
-        boundaries = np.r_[breakpoints, eventStart, time_s[-1]]
         # Every chunk end restarts solve_ivp, streaming or not: about 40 per run. A restart
         # re-evaluates the Jacobian and re-selects the step size; one long Radau call keeps
         # a stale Jacobian and small steps after a transient (CIGRE4: 22637 steps in one
         # call after the fault vs 11972 restarted). Streamed chunks end at the same samples,
         # so a run gives the same result with and without streaming.
         chunkSize = max(1, int(self.outputJsonFactory.chunkSize), time_s.size // 40)
-        chunkEnds = np.arange(chunkSize - 1, time_s.size, chunkSize)
-        boundaries = np.r_[boundaries, time_s[chunkEnds]]
-        boundaries = np.unique(boundaries)
-        boundaries = boundaries[
-            np.isfinite(boundaries)
-            & (boundaries > currentTime)
-            & (boundaries <= time_s[-1])
-        ]
+        boundaries = np.unique(np.r_[
+            np.asarray(breakpoints_s, dtype=float).reshape(-1),
+            [self.eventStartTime_s] if eventPending else [],
+            time_s[chunkSize - 1::chunkSize], time_s[-1],
+        ])
+        boundaries = boundaries[np.isfinite(boundaries) & (boundaries > currentTime) & (boundaries <= time_s[-1])]
         nextOutput = 1
+        userSettings = set(solverSettings)
+        ANative = None
+        n = initialState.size
         # Implicit methods use the symbolic linearization instead of finite differences.
         if (str(solverSettings.get("method", "RK45")).upper() in ("RADAU", "BDF", "LSODA")
                 and "jac" not in solverSettings):
@@ -519,61 +536,167 @@ class System(ABC):
             except ValueError:  # unresolved derivative of a user device
                 linearization = None
             if linearization is not None:
+                # The Jacobian is sparse: only its nonzeros are computed, in the CSC pattern Mp, Mi
+                # that also holds the diagonal (for mu/h I - J) and the rotation below.
+                ANative, jacobianRows, jacobianColumns = compileNative(
+                    grid._modelEntry["AFunction"], stateCount, referenceCount, sparse=True)
                 # A_core is the Jacobian of f_init: f with the branch rows in the rotating frame,
-                # i.e. without a constant rotation of the branch currents.
-                branches = self.rlGrid.branchStateCount
-                rotation = np.zeros((initialState.size, initialState.size))
-                rotation[:branches, :branches] = np.kron(np.eye(branches // 2), [[0, -1], [1, 0]])
-                solverSettings = {**solverSettings, "jac": lambda t, value: wBase * (np.asarray(
-                    linearization(value, self.getReference(t, references)), dtype=float) + rotation)}
+                # i.e. without a constant rotation of the branch currents, (2k, 2k+1) = -1 and
+                # (2k+1, 2k) = 1.
+                even = np.arange(0, self.rlGrid.branchStateCount, 2)
+                rows = np.r_[jacobianRows, even, even + 1, np.arange(n)]
+                columns = np.r_[jacobianColumns, even + 1, even, np.arange(n)]
+                pattern = csc_matrix((np.ones(rows.size), (rows, columns)), shape=(n, n))
+                pattern.sum_duplicates()
+                pattern.sort_indices()
+                Mp, Mi = pattern.indptr.astype(np.int64), pattern.indices.astype(np.int64)
+                # Position of every entry above in the pattern (data = position + 1).
+                pattern.data = np.arange(1.0, Mi.size + 1)
+                located = np.asarray(pattern[rows, columns]).reshape(-1).astype(np.int64) - 1
+                position = located[:jacobianRows.size]
+                rotation = np.zeros(Mi.size)
+                rotation[located[jacobianRows.size:jacobianRows.size + 2 * even.size]] = np.repeat([-1.0, 1.0], even.size)
+                diagonal = located[-n:]
+                denseJacobian = str(solverSettings.get("method")).upper() == "LSODA"  # LSODA takes no sparse matrix
 
+                def jacobian(t: float, value: np.ndarray):
+                    data = rotation + np.bincount(position, ANative(
+                        value, self.getReference(t, references), parameters), minlength=Mi.size)
+                    matrix = csc_matrix((wBase * data, Mi, Mp), shape=(n, n))
+                    return matrix.toarray() if denseJacobian else matrix
+                solverSettings = {**solverSettings, "jac": jacobian}
+
+        # Radau runs in the compiled integrator (core/solver.py: SciPy's Radau without the ~1 ms
+        # of Python per step) when every reference is a constant or a table (``knots``) and the
+        # Jacobian is known. Other methods, settings or references use solve_ivp.
+        solver = None
+        if (ANative is not None
+                and str(solverSettings.get("method")).upper() == "RADAU"
+                and userSettings <= {"method", "rtol", "atol", "max_step", "first_step"}
+                and np.ndim(solverSettings.get("rtol", 1e-3)) == 0
+                and all(not callable(entry) or hasattr(entry, "knots") for entry in references)):
+            from . import solver
+            rtol = max(float(solverSettings.get("rtol", 1e-3)), 100 * solver.EPS)
+            nativeSettings = (
+                np.full(n, rtol),
+                np.broadcast_to(solverSettings.get("atol", 1e-6), n).astype(float),
+                float(solverSettings.get("max_step", np.inf)),
+            )
+            newtonTolerance = max(10 * solver.EPS / rtol, min(0.03, rtol ** 0.5))
+            # The references as one table: constants become single knots.
+            tables = [entry.knots() if callable(entry) else (np.zeros(1), np.full(1, float(entry)))
+                      for entry in references]
+            refStart = np.cumsum([0] + [len(xs) for xs, _ in tables]).astype(np.int64)
+            refX = np.concatenate([np.asarray(xs, dtype=float) for xs, _ in tables] + [np.zeros(0)])
+            refY = np.concatenate([np.asarray(ys, dtype=float) for _, ys in tables] + [np.zeros(0)])
+            # Fill-reducing column order of the LU factorization of mu/h I - J, from the pattern
+            # alone (minimum degree on A^T + A; the matrix is made diagonally dominant for SuperLU).
+            ordering = csc_matrix((np.ones(Mi.size), Mi, Mp), shape=(n, n)) + (n + 1) * identity(n, format="csc")
+            order = np.argsort(splu(ordering, permc_spec="MMD_AT_PLUS_A").perm_c).astype(np.int64)
+            jacobianPattern = (rotation, position, Mp, Mi, diagonal, order)
+            # Solver state (y, f(y), J values in the pattern, dense output Q, y_old) and the record of
+            # up to 256 steps per call (t, t_old, y, y_old, Q): Python sees the steps for events and
+            # stop requests between calls.
+            solverArrays = (np.empty(n), np.empty(n), np.empty(Mi.size), np.zeros((n, 3)), np.empty(n))
+            stepRecord = (np.empty(256), np.empty(256), np.empty((256, n)), np.empty((256, n)), np.empty((256, n, 3)))
+            outputTimes = np.ascontiguousarray(time_s)
+
+        started = reported = perf_counter()
         for boundary in boundaries:
             if self.stopRequest.is_set():
                 break
+            if progress and perf_counter() - reported > 2:
+                reported = perf_counter()
+                progress(f"t = {currentTime:.4g} of {time_s[-1]:g} s "
+                         f"({int(100 * (currentTime - time_s[0]) / (time_s[-1] - time_s[0]))}%, "
+                         f"{'Numba Radau' if solver is not None else 'SciPy'}), {reported - started:.1f} s elapsed")
             while currentTime < boundary:
-                eventActive = (
-                    eventPending and self.eventStartTime_s <= currentTime
-                )
-                scipyEvent = None
-                if eventActive:
-                    def scipyEvent(t, value):
-                        return self.eventHandler(t, value)
-                    scipyEvent.terminal = True
-                    scipyEvent.direction = self.eventDirection
+                eventActive = eventPending and self.eventStartTime_s <= currentTime
+                if solver is not None:
+                    # Restart from (currentTime, currentState) towards the boundary.
+                    s = np.zeros(solver.SCALARS)
+                    s[[solver.TIME, solver.RESTART, solver.NEWTON_TOL, solver.OUT_INDEX, solver.FIRST_STEP]] = (
+                        currentTime, 1, newtonTolerance, nextOutput, solverSettings.get("first_step") or 0)
+                    solverArrays[0][:] = currentState
+                    eventFound = None
+                    eventOld = self.eventHandler(currentTime, currentState) if eventActive else 0.0
+                    status = solver.CONTINUE
+                    while status == solver.CONTINUE and eventFound is None and not self.stopRequest.is_set():
+                        status = solver.radauRun(
+                            fNative, ANative, parameters, refX, refY, refStart, wBase, *jacobianPattern,
+                            *nativeSettings, float(boundary), s, *solverArrays, outputTimes, state, *stepRecord)
+                        stepT, stepTOld, stepY, stepYOld, stepQ = (array[:int(s[solver.STEPS])] for array in stepRecord)
+                        if not np.isfinite(stepY).all():
+                            raise FloatingPointError(f"simulation produced nonfinite states at {s[solver.TIME]:.9g} s")
+                        stopOutput = int(s[solver.OUT_INDEX])
+                        state[nextOutput:stopOutput, theta] = (state[nextOutput:stopOutput, theta] + np.pi) % (2 * np.pi) - np.pi
+                        nextOutput = stopOutput
+                        # Terminal event as in solve_ivp: sign change of the event function between the
+                        # ends of a step, located with brentq on that step's dense output.
+                        for k in range(stepT.size if eventActive else 0):
+                            eventNew = self.eventHandler(stepT[k], stepY[k])
+                            up, down = eventOld <= 0 <= eventNew, eventOld >= 0 >= eventNew
+                            if ((up and self.eventDirection > 0) or (down and self.eventDirection < 0)
+                                    or ((up or down) and self.eventDirection == 0)):
+                                def dense(t, k=k):
+                                    x = (t - stepTOld[k]) / (stepT[k] - stepTOld[k])
+                                    return stepYOld[k] + stepQ[k] @ np.array([x, x * x, x * x * x])
+                                eps = np.finfo(float).eps
+                                eventTime = brentq(lambda t: self.eventHandler(t, dense(t)),
+                                                   stepTOld[k], stepT[k], xtol=4 * eps, rtol=4 * eps)
+                                eventFound = (eventTime, dense(eventTime))
+                                # Samples after the event are computed again from it.
+                                nextOutput = min(nextOutput, int(np.searchsorted(time_s, eventTime, side="right")))
+                                break
+                            eventOld = eventNew
+                    if self.stopRequest.is_set():  # keep the samples finished so far
+                        break
+                    if status == solver.TOO_SMALL_STEP:
+                        raise RuntimeError(f"simulation integration failed at {s[solver.TIME]:.9g} s: "
+                                           "Required step size is less than spacing between numbers.")
+                    eventHit = eventFound is not None
+                    currentTime, currentState = (
+                        (float(eventFound[0]), eventFound[1]) if eventHit
+                        else (float(s[solver.TIME]), solverArrays[0].copy()))
+                else:
+                    scipyEvent = None
+                    if eventActive:
+                        def scipyEvent(t, value):
+                            return self.eventHandler(t, value)
+                        scipyEvent.terminal = True
+                        scipyEvent.direction = self.eventDirection
 
-                try:
-                    solution = solve_ivp(
-                        derivative, (currentTime, float(boundary)), currentState,
-                        dense_output=True, events=scipyEvent, **solverSettings,
-                    )
-                except InterruptedError:  # stopRequest: keep the samples finished so far
-                    break
-                if not solution.success:
-                    raise RuntimeError(
-                        f"simulation integration failed at {solution.t[-1]:.9g} s: "
-                        f"{solution.message}"
-                    )
-                if not np.isfinite(solution.y).all():
-                    raise FloatingPointError(
-                        f"simulation produced nonfinite states at {solution.t[-1]:.9g} s"
-                    )
+                    try:
+                        solution = solve_ivp(
+                            derivative, (currentTime, float(boundary)), currentState,
+                            dense_output=True, events=scipyEvent, **solverSettings,
+                        )
+                    except InterruptedError:  # stopRequest: keep the samples finished so far
+                        break
+                    if not solution.success:
+                        raise RuntimeError(
+                            f"simulation integration failed at {solution.t[-1]:.9g} s: "
+                            f"{solution.message}"
+                        )
+                    if not np.isfinite(solution.y).all():
+                        raise FloatingPointError(
+                            f"simulation produced nonfinite states at {solution.t[-1]:.9g} s"
+                        )
 
-                currentTime = float(solution.t[-1])
-                currentState = solution.y[:, -1].copy()
+                    # After a terminal event, the last point is the event.
+                    currentTime = float(solution.t[-1])
+                    currentState = solution.y[:, -1].copy()
+                    eventHit = eventActive and solution.t_events[0].size > 0
+                    stopOutput = int(np.searchsorted(time_s, currentTime, side="right"))
+                    if stopOutput > nextOutput:
+                        targets = time_s[nextOutput:stopOutput]
+                        samples = solution.sol(targets).T
+                        samples[:, theta] = (samples[:, theta] + np.pi) % (2 * np.pi) - np.pi
+                        state[nextOutput:stopOutput] = samples
+                        nextOutput = stopOutput
                 currentState[theta] = (currentState[theta] + np.pi) % (2 * np.pi) - np.pi
-                stopOutput = int(np.searchsorted(time_s, currentTime, side="right"))
-                if stopOutput > nextOutput:
-                    targets = time_s[nextOutput:stopOutput]
-                    samples = solution.sol(targets).T
-                    samples[:, theta] = (samples[:, theta] + np.pi) % (2 * np.pi) - np.pi
-                    state[nextOutput:stopOutput] = samples
-                    nextOutput = stopOutput
-
-                if not eventActive or not solution.t_events[0].size:
+                if not eventHit:
                     break
-                currentTime = float(solution.t_events[0][0])
-                currentState = solution.y_events[0][0].copy()
-                currentState[theta] = (currentState[theta] + np.pi) % (2 * np.pi) - np.pi
                 self.eventTime_s = currentTime
                 eventPending = False
                 events["name"].append(self.eventName)
@@ -581,8 +704,7 @@ class System(ABC):
                 events["state"].append(currentState.copy())
 
             if self.outputJsonFactory.streaming:
-                available = nextOutput
-                while available - chunkStart >= chunkSize:
+                while nextOutput - chunkStart >= chunkSize:
                     emitChunk(chunkStart, chunkStart + chunkSize)
                     chunkStart += chunkSize
 

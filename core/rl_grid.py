@@ -1124,7 +1124,7 @@ class RLGrid:
                 referenceValues = np.asarray(reference[0], dtype=float).reshape(-1)
             else:
                 referenceValues = np.asarray(reference, dtype=float).reshape(-1)
-            values = np.r_[stateValues, referenceValues, self.parameterMap["parameterValues"]]
+            values = np.concatenate((stateValues, referenceValues, self.parameterMap["parameterValues"]))
             result = np.asarray(function(*values), dtype=float)
             return result if matrix else result.reshape(-1)
         return numeric

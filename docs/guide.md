@@ -635,7 +635,7 @@ Xgrid inf 0 Infbus
 (guide-n-tran)=
 ### Step 6 — Simulation settings
 
-`.tran tstep tstop [0 [tmax]]` sets the output step, the end time and optionally the maximum solver step. `.options reltol= abstol= method=` set the solver. Converter models are stiff (fast current loops, small filter capacitors), so `radau` with its symbolic Jacobian is the usual choice; with it the maximum step can be large (10 ms), as the tolerances, not the step limit, keep it accurate.
+`.tran tstep tstop [0 [tmax]]` sets the output step, the end time and optionally the maximum solver step. `.options reltol= abstol= method=` set the solver. Converter models are stiff (fast current loops, small filter capacitors), so `radau` with its symbolic Jacobian is the usual choice; with it the maximum step can be large (10 ms), as the tolerances, not the step limit, keep it accurate. The model and its Jacobian are compiled to machine code with Numba before the first run of a model in a session (a few seconds). With `radau` and PWL or constant references, the whole integration also runs compiled, several times faster than with the other methods, which go through SciPy's `solve_ivp`.
 
 ```{code} spice
 :caption: my_smib.cir — simulation

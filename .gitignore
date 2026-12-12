@@ -28,6 +28,7 @@ results/
 tmp/
 build/
 *.egg-info/
-
+*.nbc
+*.nbi
 # Jupyter Book build output
 docs/_build/
