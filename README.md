@@ -8,6 +8,10 @@ CodeSim is a Python-first toolkit for modelling and analysing converter-dominate
 It allows you to build device models and power systems completely based on symbolic equations.
 This toolkit enables numerical simulation, small-signal and interaction analysis. The UI is based on VS Code extension, which facilitates developing your own device and system models.
 
+<video src="docs/figures/codesim-intro.mp4" poster="docs/figures/codesim-intro-poster.png" controls muted playsinline width="100%"></video>
+
+<p align="center"><a href="docs/figures/codesim-intro.mp4">▶ Watch the 2-minute intro with sound (MP4, 21 MB)</a></p>
+
 ![CodeSim interface](image.png)
 
 ## Features
