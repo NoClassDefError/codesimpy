@@ -92,6 +92,10 @@ class OutputMatFactory:
                         restored["interaction"] = existing["interaction"]
                         restored["interactionDescriptor"] = self.system.outputJsonFactory.serializeInteractionAnalysis(
                             existing["interaction"])
+                    # The compliance report is kept in the snapshot index only (it is a descriptor).
+                    if (not self.system.outputJsonFactory.latestCompliance and getattr(type(self.system), "compliance", None)
+                            and snapshotFile.with_suffix(".json").exists()):
+                        restored["compliance"] = orjson.loads(snapshotFile.with_suffix(".json").read_bytes()).get("compliance")
             except Exception:  # unreadable or from another version: replaced below
                 restored = {}
             self.layout = self.layout if self.layout is not None else restored.get("layout")
@@ -107,6 +111,8 @@ class OutputMatFactory:
             if "interaction" in restored:
                 self.latestInteractionResult = restored["interaction"]
                 self.system.outputJsonFactory.latestInteractionAnalysis = restored["interactionDescriptor"]
+            if restored.get("compliance"):
+                self.system.outputJsonFactory.latestCompliance = restored["compliance"]
         self._restoreChecked = True
         if simulation is not None:
             self.latestSimulation = simulation
@@ -165,7 +171,7 @@ class OutputMatFactory:
             } if "state" in simulation and "referenceTrace" in simulation else {},
             "measurements": simulation.get("measurements", {}),
             **{key: descriptor.get(key) for key in (
-                "smallSignal", "interactionAnalysis", "rmsSimulation", "powerFlow")},
+                "smallSignal", "interactionAnalysis", "rmsSimulation", "powerFlow", "compliance")},
         }
         indexFile = snapshotFile.with_suffix(".json")
         handle, temporary = tempfile.mkstemp(suffix=".json", dir=indexFile.parent)

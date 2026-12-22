@@ -58,6 +58,9 @@ CodeSim extensions:
   event fires) and may be used as a PWL time; unreached knots are ignored, so
   the waveform holds its value until the event.
 * ``P(n)``, ``Q(n)``: bus power injection; ``wrap(x)``: angle in (-pi, pi].
+* ``.compliance standard eut=Xname terminal=node key=value ...`` and ``.ctest test key=value ...``:
+  compliance-test settings (``cls.compliance``), run by :class:`codesimpy.core.compliance.Compliance`;
+  a simulation ignores them.
 * A bus without a C or a voltage-port device (with or without current-port
   devices) is removed by ``RLGrid.localDAEreduction``; a bus may hold several
   current-port devices. ``V(n)``, ``P(n)`` and ``I(...)`` work on such buses.
@@ -282,12 +285,15 @@ class NetlistSystem(System):
     such classes automatically (see :func:`codesimpy.registry.discover`).
     """
 
-    def __init_subclass__(cls, netlist: str | None = None, netlistFile: str | None = None, **kwargs):
+    def __init_subclass__(cls, netlist: str | None = None, netlistFile: str | None = None,
+                          netlistDirectory: str | None = None, **kwargs):
         super().__init_subclass__(**kwargs)
         if netlist is None and netlistFile is None:
             return  # a subclass of a netlist class keeps its parent's netlist
         module = sys.modules.get(cls.__module__)
         directory = Path(module.__file__).parent if getattr(module, "__file__", None) else Path.cwd()
+        if netlistDirectory is not None:  # relative .include / .hdl paths of netlist text
+            directory = Path(netlistDirectory)
         if netlistFile is not None:
             path = Path(netlistFile)
             path = (path if path.is_absolute() else directory / path).resolve()
@@ -388,6 +394,7 @@ class NetlistSystem(System):
         elements: list[dict[str, Any]] = []
         meas: dict[str, Any] | None = None
         measures: list[dict[str, Any]] = []
+        compliance: dict[str, Any] | None = None
         probes: list[tuple[str, int]] = []
         funcs: list[tuple[str, list[str], int]] = []
         models: dict[str, dict[str, Any]] = {}
@@ -630,6 +637,24 @@ class NetlistSystem(System):
                             value = value[4:-1]
                         sources.append((value, file, number))
                         probes.append((raw, len(sources) - 1))
+                elif card in (".compliance", ".ctest"):
+                    # Test settings, read by core.compliance.Compliance; ordinary runs ignore them.
+                    # Values stay text here ("3,20" is a list); the test name is the only positional word.
+                    words = re.sub(r"\s*,\s*", ",", re.sub(r"\s*=\s*", "=", text)).split()
+                    if len(words) < 2 or "=" in words[1] or any("=" not in word for word in words[2:]):
+                        raise SyntaxError(f"{positional[0]} expects: {positional[0]} name key=value ...",
+                                          (file, number, 0, None))
+                    settings = dict(word.split("=", 1) for word in words[2:])
+                    settings = {key.lower(): value for key, value in settings.items()}
+                    if card == ".compliance":
+                        if compliance is not None and compliance["standard"] is not None:
+                            raise SyntaxError("only one .compliance card is allowed", (file, number, 0, None))
+                        compliance = {**(compliance or {"tests": []}), "standard": words[1].lower(),
+                                      "settings": settings, "file": file, "line": number}
+                    else:
+                        compliance = compliance or {"standard": None, "settings": {}, "tests": [], "file": file, "line": number}
+                        compliance["tests"].append({"test": words[1].lower(), "settings": settings,
+                                                    "file": file, "line": number})
                 elif card in _IGNORED_CARDS:
                     notes.append(f"{location}: {positional[0]} is not supported by CodeSim; card skipped")
                 elif card.startswith(".") and card != ".model":
@@ -870,6 +895,12 @@ class NetlistSystem(System):
         cls._filename, cls._title, cls._options, cls._params = filename, title, options, params
         cls._tran, cls._elements, cls._meas, cls._probes, cls._codes = tran, elements, meas, probes, codes
         cls._funcs, cls._measures, cls._warnings = funcs, measures, notes
+        if compliance is not None and compliance["standard"] is None:
+            raise SyntaxError(".ctest needs a .compliance card", (compliance["file"], compliance["line"], 0, None))
+        # The netlist text and its folder let core.compliance build a test bench from it.
+        cls.compliance, cls._netlistText, cls._directory = compliance, netlist, directory
+        # When the .cir file was read: the CLI builds the class again after the file changed.
+        cls._fileStamp = Path(filename).stat().st_mtime_ns if netlistFile is not None else None
 
     @classmethod
     def defaultParameters(cls, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1091,6 +1122,9 @@ class NetlistSystem(System):
                         raise SyntaxError(
                             f"{name}: {model} has no parameter or reference {raw!r}; parameters: "
                             f"{', '.join(device.p)}; references: {', '.join(sorted(referenceNames))}", (file, number, 0, None))
+                for key, value in getattr(device, "referenceDefaults", {}).items():  # optional references
+                    if referenceNames.get(key.lower()) not in (None, *references):
+                        references[referenceNames[key.lower()]] = float(value)
                 missing = [symbol for symbol in referenceNames.values() if symbol not in references]
                 if missing:
                     raise SyntaxError(
@@ -1119,7 +1153,7 @@ class NetlistSystem(System):
             if node == busIndex.get("0"):
                 voltageDevices[node] = components.Infbus(vbase, sbase, "ground")
                 voltageDevices[node].p["kA"]["num"] = 100.0
-                references[str(voltageDevices[node].uref[0])] = 0.0
+                references.update(zip(map(str, voltageDevices[node].uref), (0.0, 1.0, 0.0)))
             # A bus without a voltage port is reduced by RLGrid.localDAEreduction.
             if voltageDevices[node] is not None and not currentDevices[node]:
                 currentDevices[node] = [components.ZeroCurrent(vbase, sbase, f"{safeName}_zero")]

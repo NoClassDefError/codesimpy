@@ -92,7 +92,7 @@ Each device contributes two power-flow equations $F(P,Q,V,\theta)=0$ at its bus 
 * - [`Infbus`](#cmp-Infbus)
   - V
   - 2
-  - $A_{ref}$
+  - $A_{ref}$, $\omega_{ref}$, $\varphi_{ref}$
   - Infinite bus, slack
 * - [`ZeroCurrent`](#cmp-ZeroCurrent)
   - I
@@ -113,12 +113,17 @@ Each device contributes two power-flow equations $F(P,Q,V,\theta)=0$ at its bus 
   - V
   - 10
   - $P_{ref},V_{ref},\omega_{ref}$
-  - Virtual admittance + current PI, circular limit, LC
+  - Virtual admittance + current PI, angle hold outside $V_{th}..V_{hi}$, circular limit, LC
 * - [`GFM_A_C_L`](#cmp-GFM_A_C_L)
   - I
   - 8
   - $P_{ref},V_{ref},\omega_{ref}$
   - Virtual admittance + current PI, circular limit, no capacitor
+* - [`GFM_D_L_L`](#cmp-GFM_D_L_L)
+  - I
+  - 4
+  - $P_{ref},V_{ref},\omega_{ref}$
+  - Direct EMF behind the filter, angle hold outside $V_{th}..V_{hi}$, adaptive virtual impedance, no capacitor
 * - [`GFL_C_F_L`](#cmp-GFL_C_F_L)
   - I
   - 6
@@ -126,7 +131,7 @@ Each device contributes two power-flow equations $F(P,Q,V,\theta)=0$ at its bus 
   - Current references + current PI, PLL, FRT priority
 :::
 
-Converter names follow `Role_Control_Limiter_Filter`: role `GFM`/`GFL`; control `A` virtual admittance, `C` current references; limiter `C` circular, `F` FRT current priority; filter `LC` (terminal capacitor in the device) or `L` (no capacitor).
+Converter names follow `Role_Control_Limiter_Filter`: role `GFM`/`GFL`; control `A` virtual admittance, `D` direct (EMF behind the filter, no inner loops), `C` current references; limiter `C` circular, `F` FRT current priority, `L` linear adaptive virtual impedance; filter `LC` (terminal capacitor in the device) or `L` (no capacitor). The default parameters of `GFM_A_C_LC`, `GFM_D_L_L` and `GFL_C_F_L` are those of Table II of H. Ge, *Revisiting the post-fault EMT voltage oscillations of interconnected GFM and GFL converters*; with them each passes the IEEE Std 1547.1 voltage ride-through tests (`systems/IEEE1547_NL__*`).
 
 (cmp-sources)=
 ## 2. Sources and passive devices
@@ -136,7 +141,7 @@ Converter names follow `Role_Control_Limiter_Filter`: role `GFM`/`GFL`; control 
 
 *Voltage port* · `components/infbus.py`
 
-Ideal voltage source rotating at $\omega_0$ whose amplitude follows $A_{ref}$ with a first-order lag. It is the slack bus of the power flow; a fault is applied by changing $A_{ref}(t)$.
+Ideal voltage source rotating at $\omega_0\,\omega_{ref}$ whose amplitude follows $A_{ref}$ with a first-order lag and whose phase is offset by $\varphi_{ref}$. It is the slack bus of the power flow; a fault is applied by changing $A_{ref}(t)$, a frequency ramp by $\omega_{ref}(t)$ and a phase jump by $\varphi_{ref}(t)$ (the compliance tests drive all three). `wref` and `phref` may be left out of the netlist (1 and 0).
 
 #### States, references, parameters
 
@@ -159,6 +164,14 @@ Ideal voltage source rotating at $\omega_0$ whose amplitude follows $A_{ref}$ wi
   - `Aref`
   - reference
   - amplitude reference
+* - $\omega_{ref}$
+  - `wref`
+  - reference, 1
+  - frequency reference (pu)
+* - $\varphi_{ref}$
+  - `phref`
+  - reference, 0
+  - phase offset (rad)
 * - $\omega_0$
   - `w0`
   - 1.0
@@ -167,18 +180,22 @@ Ideal voltage source rotating at $\omega_0$ whose amplitude follows $A_{ref}$ wi
   - `kA`
   - 100
   - amplitude tracking gain
+* - $\theta_0$
+  - `angle`
+  - 0
+  - voltage angle of the power flow (rad)
 :::
 
 #### Equations
 
 $$
-\dot\theta=\omega_0,\qquad \dot A = k_A\,(A_{ref}-A),\qquad \bm v_{\alpha\beta}=A\,\bm e(\theta).
+\dot\theta=\omega_0\,\omega_{ref},\qquad \dot A = k_A\,(A_{ref}-A),\qquad \bm v_{\alpha\beta}=A\,\bm e(\theta+\varphi_{ref}).
 $$
 
 #### Power flow and initialization
 
 $$
-V-A_{ref}=0,\qquad \theta=0 \quad\text{(slack)};\qquad x_0=[\theta,\;V].
+V-A_{ref}=0,\qquad \theta=\theta_0+\varphi_{ref} \quad\text{(slack)};\qquad x_0=[\theta,\;V].
 $$
 
 Only the amplitude equation is an initialization residual. `convertToAnotherBase` does nothing: the source is always on the system base.
@@ -409,6 +426,38 @@ $i_{fd}(V,P,Q)$ is the steady-state field current from the classical phasor diag
 
 $v_r$ and $\omega$ stay differential; every flux is algebraic. The damper currents then vanish and $X_{ad}i_{fd}=E_{fd}$, so the machine is the AVR-driven voltage $E_{fd}$ behind $X_d/X_q$, with the swing equation in $\omega$.
 
+(cmp-SG_TG_PSS)=
+### SG\_TG\_PSS — synchronous generator with governor, turbine and PSS
+
+`components/sg_tg_pss.py`. The machine, the AVR, the per-unit conventions and the power flow are those of [SG](#cmp-SG). The instantaneous governor `Kg` of SG is replaced by a governor, a valve and a turbine, and a PSS is added to the AVR. It is the example device of the RfG compliance tests (`systems/RFG_NL__SG_TG_PSS.cir`).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `R` | 0.05 | droop (pu speed / pu power) |
+| `db` | 0 | governor dead band (pu speed) |
+| `dPmax` | 1 | governor response range, ±pu of rating (RfG Table 4 ΔP1) |
+| `Pmin`, `Pmax` | 0, 1 | limits of the power command |
+| `Tg`, `Tt` | 0.2, 0.5 s | valve and turbine lags |
+| `Efdmin`, `Efdmax` | 0, 6 | exciter output limits on $E_{fd}=V_{f0}+v_r$ (1 pu: 1 pu open-circuit voltage) |
+| `Kpss` | 0 | PSS gain (0: AVR alone) |
+| `Tw`, `T1`, `T2` | 3, 0.2, 0.05 s | PSS washout and lead-lag |
+| `Vsmax` | 0.1 | PSS output limit |
+| `fn` | 50 Hz | turns the time constants in seconds into the solver's time $\tau=2\pi f_n t$ |
+
+States: the eight of SG, then the valve position $P_v$, the mechanical power $P_m$, the washout state $x_w$ and the lead-lag state $x_l$. With $\Delta\omega=\omega_{ref}-\omega$, $\operatorname{dead}(x)=x-\operatorname{sat}(x,-db,db)$, $w_b=2\pi f_n$:
+
+$$
+\begin{aligned}
+P_c &= \operatorname{sat}\!\left(P_{ref}+\operatorname{sat}\!\left(\operatorname{dead}(\Delta\omega)/R,\,-dP_{max},\,dP_{max}\right),\,P_{min},\,P_{max}\right),\\
+\dot P_v &= (P_c-P_v)/(T_g w_b), \qquad \dot P_m = (P_v-P_m)/(T_t w_b),\\
+M\dot\omega &= P_m-P+D\,\Delta\omega,\\
+y_w &= (\omega-\omega_0)-x_w, \quad \dot x_w = y_w/(T_w w_b), \quad \dot x_l = (y_w-x_l)/(T_2 w_b),\\
+v_{pss} &= \operatorname{sat}\!\left(K_{pss}\left(x_l+\tfrac{T_1}{T_2}(y_w-x_l)\right),\,-V_{smax},\,V_{smax}\right),
+\end{aligned}
+$$
+
+and $v_{pss}$ is added to the AVR error of SG; the field sees $\operatorname{sat}(V_{f0}+v_r,E_{fd,min},E_{fd,max})$, so a large swing cannot settle at the mirrored equilibrium with negative field current. In the power flow, $P = P_c + D\,(\omega_{ref}-\omega_0)$ replaces the governor row of SG; the initial $P_v=P_m=P$, $x_w=x_l=0$. RMS model: $v_r$, $\omega$, $P_v$, $P_m$, $x_w$, $x_l$ stay differential.
+
 (cmp-gfm)=
 ## 4. Grid-forming converters
 
@@ -425,7 +474,7 @@ so $K_p$ is a P–f droop gain (frequency deviation $\dot\delta$ per unit power 
 
 *Voltage port* · `components/gfm_a_c_lc.py`
 
-Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current is the reference of an inner PI current loop on the filter inductor $L_f$; the reference is limited to a circle of radius $I_{max}$. The terminal capacitor $C$ is part of the device, so the output is its voltage.
+Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current is the reference of an inner PI current loop on the filter inductor $L_f$; the reference is limited to a circle of radius $I_{max}$. The terminal capacitor $C$ is part of the device, so the output is its voltage. The angle control is held while the capacitor voltage is outside $V_{th}..V_{hi}$ (ride-through): during a dip the limiter keeps the current at $I_{max}$ and $P_{ref}$ cannot be delivered, and with the angle held $\delta$ does not run away. $V_{th}=0$ with a large $V_{hi}$ switches the hold off (the CIGRE fault-clearing systems do so).
 
 #### States, references, parameters
 
@@ -462,7 +511,7 @@ Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current
   - power set point, EMF magnitude, frequency
 * - $C$
   - `C`
-  - 0.068
+  - 0.1
   - terminal capacitor
 * - $L_f$
   - `Lf`
@@ -470,7 +519,7 @@ Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current
   - filter inductor
 * - $R_v, L_v$
   - `Rv, Lv`
-  - 0.1, 0.01
+  - 0.1, 0.3
   - virtual impedance
 * - $I_{max}$
   - `Imax`
@@ -484,6 +533,14 @@ Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current
   - `Kp_cc, Ki_cc`
   - 20, 5
   - current PI gains
+* - $K$
+  - `K`
+  - 0.5
+  - voltage feedforward gain of the current loop
+* - $V_{th}, V_{hi}$
+  - `Vth, Vhi`
+  - 0.9, 1.1
+  - angle control held below $V_{th}$ and above $V_{hi}$
 :::
 
 #### Equations
@@ -495,17 +552,17 @@ $$
             L_v\,\dot{\bm i}_{ref} &= \bm E-\bm v_C-R_v\,\bm i_{ref}-\omega L_v\bm J\,\bm i_{ref} &&\text{virtual admittance}\\
             \bm\varepsilon &= \operatorname{sat}_{I_{max}}(\bm i_{ref})-\bm i_L &&\text{limited current error}\\
             \dot{\bm x}_{cc} &= \bm\varepsilon\\
-            \bm v_{br} &= \tfrac12\bm v_C+\omega L_f\bm J\,\bm i_L+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc} &&\text{bridge voltage}\\
+            \bm v_{br} &= K\bm v_C+\omega L_f\bm J\,\bm i_L+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc} &&\text{bridge voltage}\\
             L_f\,\dot{\bm i}_L &= \bm v_{br}-\bm v_C-\omega L_f\bm J\,\bm i_L\\
-            &= -\tfrac12\bm v_C+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}\\
+            &= (K-1)\,\bm v_C+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}\\
             C\,\dot{\bm v}_C &= \bm i_L-\bm i_g-\omega C\bm J\,\bm v_C\\
-            \dot\delta &= K_p\left(P_{ref}-\bm v_C\cdot\bm i_L\right)\\
+            \dot\delta &= K_p\left(P_{ref}-\bm v_C\cdot\bm i_L\right)\left(1-s(V_{th}-|\bm v_C|)-s(|\bm v_C|-V_{hi})\right) &&s(x)=\tfrac12\left(1+\tanh 50x\right)\\
             \dot\theta &= \omega\\
             \bm v_{\alpha\beta} &= \bm R(\theta)\,\bm v_C
           \end{aligned}
 $$
 
-The bridge feeds forward half of the capacitor voltage and decouples the inductor's speed voltage; the current integrator supplies the other half in the steady state ($\bm x_{cc}=\bm v_C/(2K_{i,cc})$). The power is measured at the capacitor with the filter current.
+The bridge feeds forward $K$ times the capacitor voltage and decouples the inductor's speed voltage; the current integrator supplies the rest in the steady state ($\bm x_{cc}=(1-K)\,\bm v_C/K_{i,cc}$). The power is measured at the capacitor with the filter current.
 
 #### Power flow and initialization
 
@@ -515,7 +572,7 @@ $$
           P_{ref}-P=0,\quad |\bm E_{ss}|^2-V_{ref}^2=0 .
 $$
 
-Initial state: $\bm v_C=[V,0]^\top$, $\bm i_{ref}=\bm i_L$, $\bm x_{cc}=\bm v_C/(2K_{i,cc})$, $\delta=\angle\bm E_{ss}$, $\theta$ = bus angle.
+Initial state: $\bm v_C=[V,0]^\top$, $\bm i_{ref}=\bm i_L$, $\bm x_{cc}=(1-K)\,\bm v_C/K_{i,cc}$, $\delta=\angle\bm E_{ss}$, $\theta$ = bus angle.
 
 (cmp-GFM_A_C_L)=
 ### GFM\_A\_C\_L
@@ -597,6 +654,79 @@ $$
 
 Note that $P_{ref}$ is the power at the converter side of the embedded branch, not at the port bus. Initial state: $\bm i_{ref}=\bm i$, $\bm x_{cc}=\bm v_{pcc}/(2K_{i,cc})$, $\delta=\angle\bm E_{ss}$.
 
+(cmp-GFM_D_L_L)=
+### GFM\_D\_L\_L
+
+*Current port* · `components/gfm_d_l_l.py`
+
+Direct GFM: the EMF $\bm E=V_{ref}\,\bm e(\delta)$ sits directly behind $R_f+jL_f$, with no inner loops. Above $I_{th}$ a linear adaptive virtual impedance $Z_{VI}=k_{VI}\max(0,|\bm i_M|-I_{th})\,e^{j\theta_{VI}}$ limits the current. There is no terminal capacitor (current port); an optional grid branch $R_g+jL_g$ is embedded, so filter and line carry the same current $\bm i_M$. With `Freeze` = 1 the angle control is held while the converter voltage $|\bm v_M|$ is outside $V_{th}..V_{hi}$, so the hold ends when the voltage recovers.
+
+#### States, references, parameters
+
+:::{list-table}
+:header-rows: 1
+
+* - Symbol
+  - Code
+  - Default
+  - Meaning
+* - $\bm i_M$
+  - `iMd, iMq`
+  - –
+  - converter current
+* - $\delta,\theta$
+  - `delta, theta`
+  - –
+  - EMF angle in the frame; frame angle
+* - $P_{ref},V_{ref},\omega$
+  - `Pref, Vref, wref`
+  - references
+  - power set point, EMF magnitude, frequency
+* - $R_f, L_f$
+  - `Rf, Lf`
+  - 0.02, 0.07
+  - filter
+* - $R_g, L_g$
+  - `Rg, Lg`
+  - 0, 0
+  - embedded grid branch
+* - $I_{th}, k_{VI}, \theta_{VI}$
+  - `Ith, kVI, thetaVI`
+  - 1.2, 1.5, 65° (1.1345 rad)
+  - adaptive virtual impedance
+* - $K_p$
+  - `Kp`
+  - 0.02
+  - P–f droop gain
+* - $I_{max}$
+  - `Imax`
+  - 1.5
+  - rated current limit (not used in the equations)
+* - `Freeze`
+  - `Freeze`
+  - 1
+  - 1: hold the angle control outside $V_{th}..V_{hi}$; 0: no hold
+* - $V_{th}, V_{hi}$
+  - `Vth, Vhi`
+  - 0.9, 1.1
+  - voltage band of the angle control
+:::
+
+#### Equations
+
+$$
+\begin{aligned}
+(L_f+L_g)\,\dot{\bm i}_M &= \bm E-\bm v_t-(R_f+R_g)\,\bm i_M-\omega(L_f+L_g)\bm J\,\bm i_M-Z_{VI}(|\bm i_M|)\,\bm i_M\\
+\bm v_M &= \bm v_t+(R_g+\omega L_g\bm J)\,\bm i_M+L_g\,\dot{\bm i}_M\\
+\dot\delta &= K_p\left(P_{ref}-\bm v_M\cdot\bm i_M\right)\left(1-\mathrm{Freeze}\left(s(V_{th}-|\bm v_M|)+s(|\bm v_M|-V_{hi})\right)\right)\\
+\dot\theta &= \omega,\qquad \bm i_{\alpha\beta}=\bm R(\theta)\,\bm i_M
+\end{aligned}
+$$
+
+#### Power flow and initialization
+
+With $\bm i=[P,-Q]^\top/V$, $\bm v_M=[V,0]^\top+(R_g\bm I+\omega L_g\bm J)\bm i$ and $\bm E_{ss}=\bm v_M+(R_f\bm I+\omega L_f\bm J)\bm i+Z_{VI}\bm i$: $P_{ref}-\bm v_M\cdot\bm i=0$, $|\bm E_{ss}|^2-V_{ref}^2=0$. Initial state: $\bm i_M=\bm i$, $\delta=\angle\bm E_{ss}$.
+
 (cmp-gfl)=
 ## 5. Grid-following converter
 
@@ -642,7 +772,7 @@ The only grid-following converter in the library. It is fed directly with curren
   - filter inductor
 * - $K_{p,cc}, K_{i,cc}$
   - `Kpcc, Kicc`
-  - 0.1, 5
+  - 0.3, 1
   - current PI
 * - $R_g, L_g$
   - `Rg, Lg`
@@ -650,7 +780,7 @@ The only grid-following converter in the library. It is fed directly with curren
   - embedded grid impedance (0 = none)
 * - $K_{p,PLL}, K_{i,PLL}$
   - `KpPll, KiPll`
-  - 0.01, 0.5
+  - 0.2, 0.02
   - PLL PI
 * - $\omega_{min},\omega_{max}$
   - `wPllMin, wPllMax`
@@ -676,10 +806,10 @@ The only grid-following converter in the library. It is fed directly with curren
   - `K1`
   - 1.5
   - FRT reactive-current gain
-* - $I_{d2}$
-  - `Id2`
-  - 1.2
-  - active current allowed during FRT
+* - $K$
+  - `K`
+  - 0.5
+  - voltage feedforward gain of the current loop
 :::
 
 #### Equations
@@ -698,26 +828,23 @@ $$
           \dot x_{PLL}=v_q+K_{aw}\left(\omega-\omega_{raw}\right),\qquad\dot\theta=\omega .
 $$
 
-**Current priority.** In normal operation the active current has priority and the reactive current takes what is left of the circle $I_{max}$. Below $V_{th}$ the reactive support current $-K_1(V_{th}-|\bm v|)$ has priority and the active current is capped at $I_{d2}$. The two are blended by a steep logistic switch $m$:
+**FRT.** Below $V_{th}$ the FRT mode injects a reactive current proportional to the voltage dip, with reactive-current priority, and keeps $I_{d,ref}$ as far as the capacity allows (Eq. (3) of the paper in the overview). The mode switch is smoothed in $|\bm v|-V_{th}$ by a steep logistic $m$:
 
 $$
 \begin{aligned}
-            \text{normal: }\; i_d^{N} &= \operatorname{clip}(I_{d,ref},0,I_{max})\\
-            i_q^{N} &= \operatorname{clip}\!\left(I_{q,ref},-\ell_q,\ell_q\right),\qquad \ell_q=\sqrt{\operatorname{pos}\!\left(I_{max}^2-(i_d^{N})^2\right)}\\
-            \text{FRT: }\; i_q^{F} &= \operatorname{clip}\!\left(-K_1(V_{th}-|\bm v|),-I_{max},I_{max}\right)\\
-            i_d^{F} &= \operatorname{clip}\!\left(I_{d2},0,\ell_d\right),\qquad \ell_d=\sqrt{\operatorname{pos}\!\left(I_{max}^2-(i_q^{F})^2\right)}\\
             m &= \tfrac12\left(1+\tanh\!\left(50\,(V_{th}-|\bm v|)\right)\right)\\
-            \bm i^{\star} &= (1-m)\,\bm i^{N}+m\,\bm i^{F}
+            i_q^{\star} &= (1-m)\,I_{q,ref}-m\,\min\!\left(I_{max},\,K_1(V_{th}-|\bm v|)\right)\\
+            i_d^{\star} &= \min\!\left(I_{d,ref},\,\sqrt{\operatorname{pos}\!\left(I_{max}^2-(i_q^{\star})^2\right)}\right)
           \end{aligned}
 $$
 
 A negative $i_q$ injects reactive power ($Q=-v_d i_q$ when $v_q=0$).
 
-**Current loop and filter.** The bridge voltage is $\bm v_{conv}=\bm v+\omega L\bm J\bm i+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}$ with $\bm\varepsilon=\bm i^{\star}-\bm i$. The decoupling term cancels the rotation of the PLL frame, so the filter equation reduces to a PI-driven integrator:
+**Current loop and filter.** The bridge voltage is $\bm v_{conv}=K\bm v+\omega L\bm J\bm i+K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}$ with $\bm\varepsilon=\bm i^{\star}-\bm i$ and the voltage feedforward gain $K$. The decoupling term cancels the rotation of the PLL frame, so the filter equation reduces to:
 
 $$
 \begin{aligned}
-L\,\dot{\bm i} &= \bm v_{conv}-\bm v-\omega L\bm J\,\bm i=K_{p,cc}\,\bm\varepsilon+K_{i,cc}\,\bm x_{cc}\\
+L\,\dot{\bm i} &= \bm v_{conv}-\bm v-\omega L\bm J\,\bm i=(K-1)\,\bm v+K_{p,cc}\,\bm\varepsilon+K_{i,cc}\,\bm x_{cc}\\
 \dot{\bm x}_{cc} &= \bm\varepsilon\\
 \bm i_{\alpha\beta} &= \bm R(\theta)\,\bm i
 \end{aligned}
@@ -729,7 +856,7 @@ $$
 P-V\,I_{d,ref}=0,\qquad Q+V\,I_{q,ref}=0 .
 $$
 
-Initial state: $\bm i=[P,\,-Q]^\top/V$, $\bm x_{cc}=\bm 0$, $\theta=\theta_{bus}$, $x_{PLL}=0$.
+Initial state: $\bm i=[P,\,-Q]^\top/V$, $\bm x_{cc}=(1-K)\,\bm v/K_{i,cc}$, $\theta=\theta_{bus}$, $x_{PLL}=0$.
 
 #### RMS model
 

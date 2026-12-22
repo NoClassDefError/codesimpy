@@ -28,7 +28,8 @@ C8 8 0 0.00400081032
 Xgfl 7 0 GFL_C_F_L Sb=1.5meg L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02
 + Idref={GFLPref} Iqref={-GFLQref}
 * GFM capacitor: half of the 8-9 charging, on the 5 MVA GFM base.
-Xvsg 9 0 GFM_A_C_LC Sb=5meg Lv=0.3 Rv=0.1 Lf=0.07 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5
+* Vth=0 Vhi=10: no angle hold (the fault-clearing studies need the angle to swing during the fault).
+Xvsg 9 0 GFM_A_C_LC Sb=5meg Lv=0.3 Rv=0.1 Lf=0.07 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5 Vth=0 Vhi=10
 + C=0.0006079104 Pref={VSGPref} Vref={VSGVref} wref={VSGwref}
 
 * Lines

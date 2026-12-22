@@ -103,16 +103,14 @@ Systems are named like a serial number, `Network__Unit__Unit`. A unit is a conve
 | Control | `A` virtual admittance + current PI; `C` GFL with current references |
 | Limiter | `C` circular limit on the current reference; `F` GFL FRT/LVRT current priority |
 | Filter | `LC` with filter (terminal) capacitor; `L` without |
-| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `TEST5` bus-reduction test system. `_NL` marks a netlist (`.cir`) system |
+| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `IEEE1547` compliance-test bench. `_NL` marks a netlist (`.cir`) system |
 
 | System | Description |
 | --- | --- |
-| `SMIB_NL__GFM_A_C_L` | GFM without terminal capacitor behind the grid branch; the PCC is reduced exactly |
-| `SMIB_NL__GFL_C_F_L` | GFL low-voltage ride-through studies with current references, no terminal capacitor (grid impedance embedded in the device) |
 | `SMIB_NL__SG` | Synchronous generator with a terminal capacitor on an infinite bus |
 | `CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L` | Four-node CIGRE reduction with the virtual-admittance GFM and the current-reference GFL |
 | `CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L` | Full CIGRE MV 14-bus feeder with GFM and GFL, fault cleared on the GFM angle |
-| `TEST5_NL__GFM_A_C_L__GFL_C_F_L` | Test system for the reduction of buses without a voltage device |
+| `IEEE1547_NL__GFM_A_C_LC`, `IEEE1547_NL__GFM_D_L_L`, `IEEE1547_NL__GFL_C_F_L` | One converter behind a grid branch to the test source; examples of the IEEE Std 1547.1 compliance tests |
 
 Every built-in system is a SPICE netlist in `systems/` (one `NetlistSystem` class per `.cir` file, named after the file); its title and comments describe it.
 

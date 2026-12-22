@@ -49,7 +49,7 @@ Initialization, EMT and RMS simulation, small-signal and interaction analysis an
 * - `"Current"`
   - bus voltage
   - current it injects
-  - `GFM_A_C_L`, `GFL_C_F_L`, `SG`, `ZeroCurrent`
+  - `GFM_A_C_L`, `GFM_D_L_L`, `GFL_C_F_L`, `SG`, `ZeroCurrent`
 :::
 
 The output $\bm g$ must be algebraic in the states, so a device whose terminal is an inductor is a current port. Every symbol gets the device index as suffix: state `delta` of the device `"vsg"` is `delta_vsg`.
@@ -553,7 +553,7 @@ class GFM_A_C_L(Device):
 
 A system is one study: devices on buses, the network between them, references, simulation settings and output signals. Write it as a SPICE netlist (`.cir`): every `.cir` file in your workspace is a system, with no Python code and no registration. `NetlistSystem` builds the network, devices, references, the event and the output signals from it.
 
-The example is the built-in `SMIB_NL__GFM_A_C_L` (`codesimpy/systems/SMIB_NL__GFM_A_C_L.cir`): `GFM_A_C_L` on an infinite bus through the grid branch $R_g+jL_g$, with a voltage dip at the infinite bus. The PCC has no capacitor; RLGrid removes it exactly ({ref}`guide-reduction`).
+The example is a SMIB study, `my_smib.cir`: `GFM_A_C_L` on an infinite bus through the grid branch $R_g+jL_g$, with a voltage dip at the infinite bus. The PCC has no capacitor; RLGrid removes it exactly ({ref}`guide-reduction`).
 
 :::{figure} figures/smib-gfm-a-c-l-circuit.svg
 :alt: Circuit of the SMIB study
@@ -671,9 +671,9 @@ Xgrid inf 0 Infbus
 .meas tran clear WHEN sin((@xvsg[delta]-clearAngle)/2)=0 CROSS=1 FROM={faultStart_s+minimumFault}
 ```
 
-::::{dropdown} Full file: codesimpy/systems/SMIB_NL__GFM_A_C_L.cir
+::::{dropdown} Full file: my_smib.cir
 ```{code} spice
-:caption: codesimpy/systems/SMIB_NL__GFM_A_C_L.cir
+:caption: my_smib.cir
 SMIB · GFM_A_C_L (netlist)
 * GFM_A_C_L on an infinite bus through the grid branch Rg + jLg, with time-based
 * clearing; the example of docs/guide.md.
@@ -698,7 +698,7 @@ Xgrid inf 0 Infbus
 ```
 ::::
 
-This file ships as the built-in system `SMIB_NL__GFM_A_C_L`; copy it to your workspace as a starting point. Built-in netlists live in `codesimpy/systems/` and become systems named after the file; [CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir](../systems/CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir) is a larger example and [TEST5_NL__GFM_A_C_L__GFL_C_F_L.cir](../systems/TEST5_NL__GFM_A_C_L__GFL_C_F_L.cir) uses every branch form and bus reduction.
+Save it in your workspace to run it. Built-in netlists live in `codesimpy/systems/` and become systems named after the file; [CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir](../systems/CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir) is a larger example, and [IEEE1547_NL__GFM_A_C_LC.cir](../systems/IEEE1547_NL__GFM_A_C_LC.cir) adds the compliance-test cards.
 
 (guide-n-reference)=
 ### Netlist reference
@@ -730,6 +730,10 @@ This file ships as the built-in system `SMIB_NL__GFM_A_C_L`; copy it to your wor
   - The state-triggered event, detected at the first crossing after `FROM`.
 * - `.probe tran name=par('expr') ...`
   - Extra output signals, shown in the frontend.
+* - `.compliance standard eut=Xname terminal=node category=I|II|III [key=value ...]`
+  - Compliance type tests (IEEE 1547.1-2020): the device under test, its terminal and ratings and the test-source strengths. Run from the *Compliance* tab of the signals panel; see `COMPLIANCE_PLAN.md` and the examples `IEEE1547_NL__GFM_A_C_LC`, `IEEE1547_NL__GFM_D_L_L`, `IEEE1547_NL__GFL_C_F_L`.
+* - `.ctest test [key=value ...]`
+  - One compliance test (`lvrt`, `hvrt`, `pcrt`, `lfrt`, `hfrt`, `rocof`, `limitp`, `pf`, `voltvar`, `voltvar_vref`, `wattvar`, `q`, `voltwatt`, `freqwatt_over`, `freqwatt_under`); without `.ctest` cards every test runs.
 :::
 
 In `.meas` and `.probe` expressions: `V(n)` (α-axis instantaneous), `V(n1,n2)`, `VM(n)`, `VM(n1,n2)`, `VP(n)` (rad, relative to the reference bus), `I(Rname|Lname)`, `IM(...)`, device states `@xname[state]` and `time`.
@@ -831,7 +835,7 @@ import numpy as np
 from codesimpy import NetlistSystem
 
 # A system class from a netlist file; built-in netlists are in codesimpy.systems
-# (e.g. codesimpy.systems.SMIB_NL__GFM_A_C_L).
+# (e.g. codesimpy.systems.IEEE1547_NL__GFM_A_C_LC).
 MySMIB = type("my_smib", (NetlistSystem,), {}, netlistFile="my_smib.cir")
 p = MySMIB.defaultParameters({"SCR": 2})   # .param overrides
 system = MySMIB(p)

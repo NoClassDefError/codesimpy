@@ -7,7 +7,7 @@ CodeSim results are checked against an independent EMT tool: **Simscape Electric
 (val-smib-gfm-a-c-l)=
 ## SMIB · GFM_A_C_L
 
-The case is `systems/SMIB_NL__GFM_A_C_L.cir` (the example of the [guide](#guide-netlist)): a `GFM_A_C_L` converter without a PCC capacitor feeds an infinite bus through the grid branch $R_g + jX_g$, with SCR = 2 and $R/X = 0.1$. From 0.2 s to 1.0 s the grid voltage drops to 0.5 pu (1 ms ramps).
+The case is `tests/simulink/SMIB_NL__GFM_A_C_L.cir`, kept next to its SPS twin (the example of the [guide](#guide-netlist)): a `GFM_A_C_L` converter without a PCC capacitor feeds an infinite bus through the grid branch $R_g + jX_g$, with SCR = 2 and $R/X = 0.1$. From 0.2 s to 1.0 s the grid voltage drops to 0.5 pu (1 ms ramps).
 
 ### The SPS model
 

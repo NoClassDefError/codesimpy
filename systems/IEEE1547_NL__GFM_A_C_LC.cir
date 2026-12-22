@@ -1,0 +1,32 @@
+IEEE1547 · GFM_A_C_LC (netlist)
+* IEEE Std 1547.1-2020 type tests (Compliance tab of the Signals panel) of GFM_A_C_LC: the A-GFM
+* (virtual admittance, circular current limit, filter capacitor) whose angle control is held while
+* |v_C| is outside Vth..Vhi (components/gfm_a_c_lc.py). Default parameters (Table II of the
+* recurrent-limiting paper), on its own 5 MVA base. The infinite bus Xgrid behind SCR, rho is the test source (source=Xgrid); Pset drives
+* Pref. The device has no reactive-power, volt-var, volt-watt or droop set values: those tests are
+* reported as not implemented. Simulate runs the plain system with the voltage dip below.
+.options sbase=5meg freq=50 units=pu method=radau reltol=1e-4 abstol=1e-6 residualtol=1e-4
+.param SCR=5 rho=0.25 Pset=1 Vref=1.1 faultVoltage=0.5
++ faultStart_s=0.3 faultComplete_s=0.301 recoveryStart_s=0.6 recoveryComplete_s=0.601
+
+* Device under test at the PCC (its filter capacitor C is the PCC voltage port).
+Xeut pcc 0 GFM_A_C_LC Pref={Pset} Vref={Vref} wref=1
+
+* Test source: grid branch from the short-circuit ratio, and the infinite bus.
+Lgrid pcc grid {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
+Xgrid grid 0 Infbus
++ Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
+
+.compliance ieee1547.1-2020 eut=Xeut terminal=pcc category=II normal=B source=Xgrid
++ Srated=5meg Prated=1 Pmin=0.2 Imax=1.5
+.ctest lvrt power=1,0.3
+.ctest hvrt profile=separate power=1
+.ctest pcrt
+.ctest lfrt hold=10
+.ctest hfrt hold=10
+.ctest rocof
+* .ctest q
+* .ctest voltvar
+
+.tran 0.1m 1 0 10m
+.end

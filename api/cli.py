@@ -13,7 +13,7 @@ import numpy as np
 import orjson
 
 from .. import systems as _systems
-from ..core import System
+from ..core import Compliance, NetlistSystem, System
 from ..core.rl_grid import _MODEL_CACHE
 from ..registry import discover
 from .output_json_factory import OutputJsonFactory
@@ -204,6 +204,11 @@ class CLI:
         elif method == "rms.run":
             System.stopRequest.clear()
             self.runRMS(requestId, params)
+        elif method == "compliance.plan":
+            self.runCompliance(requestId, params, run=False)
+        elif method == "compliance.run":
+            System.stopRequest.clear()
+            self.runCompliance(requestId, params, run=True)
         elif method == "server.shutdown":
             self.outputJsonFactory.writeResponse(requestId, {"shutdown": True})
             self.running = False
@@ -223,8 +228,19 @@ class CLI:
             default=OutputJsonFactory.jsonSafe,
             option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS | orjson.OPT_SORT_KEYS,
         )
+        # A system built again (new parameters, edited file) keeps the compliance report of the old one.
+        previousCompliance = (self.system.outputJsonFactory.latestCompliance
+                              if self.system is not None and systemName == self.systemName else {})
+        entry = self.registry.systems.get(systemName)
+        stamp = getattr(entry.cls, "_fileStamp", None) if entry is not None else None
+        if stamp is not None and Path(entry.cls._filename).exists() \
+                and Path(entry.cls._filename).stat().st_mtime_ns != stamp:
+            # The .cir file was saved since its class was built (built-in netlists are read once,
+            # at import): read it again, so edited cards and elements take effect.
+            entry.cls = type(entry.cls.__name__, (NetlistSystem,), {"__module__": entry.cls.__module__},
+                             netlistFile=entry.cls._filename)
+            self.system = None
         if self.system is None or modelKey != self.modelKey:
-            entry = self.registry.systems.get(systemName)
             if entry is None:
                 raise KeyError(f"unknown system: {systemName!r}")
             systemClass = entry.cls
@@ -258,6 +274,8 @@ class CLI:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 self.system = systemClass(self.parameters)
+                if previousCompliance:
+                    self.system.outputJsonFactory.latestCompliance = previousCompliance
             grid, network = self.system.rlGrid, np.asarray(self.system.network["A"])
             self.status("model", f"topology ready ({perf_counter() - started:.2f} s): {network.shape[0]} bus(es), "
                         f"{network.shape[1]} branch(es), {len(self.system.stateNames)} state(s), "
@@ -458,6 +476,79 @@ class CLI:
         snapshotFile, descriptor = self.system.outputMatFactory.saveSnapshot()
         self.outputJsonFactory.writeResponse(requestId, {
             "descriptor": self.responseDescriptor(descriptor), "snapshotFile": str(snapshotFile),
+        })
+
+    def runCompliance(self, requestId: Any, params: dict[str, Any], *, run: bool) -> None:
+        """``compliance.plan`` (run=False): the generated test cases, as the ``compliance`` field of
+        the system descriptor (``Compliance.plan`` with ``results``). ``compliance.run``: simulate
+        them (``params["cases"]``: ids, default all), streaming a ``compliance.case`` event per case.
+
+        Settings come from the ``.compliance`` / ``.ctest`` cards of the system's netlist;
+        ``params["parameters"]`` (the editor's .param values) apply to every case. Stopped by
+        ``simulation.stop``: the reply then has ``summary.stopped`` and the finished cases.
+        """
+        self.loadModel(params, saveSnapshot=False)  # checks the system and its parameters
+        factory = self.system.outputJsonFactory
+        if not run and not getattr(type(self.system), "compliance", None):
+            # The cards were removed: no plan.
+            factory.latestCompliance = {}
+            snapshotFile, snapshot = self.system.outputMatFactory.saveSnapshot()
+            self.outputJsonFactory.writeResponse(requestId, {
+                "descriptor": self.responseDescriptor(snapshot), "snapshotFile": str(snapshotFile), "cases": 0})
+            return
+        compliance = Compliance(type(self.system), params.get("parameters", {}))
+        # ``cardsKey``: the extension's key of the cards this plan comes from (it tells when the plan is out of date).
+        plan = {**compliance.plan(), "cardsKey": params.get("cardsKey")}
+        # Earlier results are kept for the cases the new plan has unchanged (all but the source knots).
+        previous = {case["id"]: case for case in factory.latestCompliance.get("cases", [])}
+        definition = lambda case: orjson.dumps({key: value for key, value in case.items() if key != "source"},
+                                               option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_SORT_KEYS)
+        unchanged = {case["id"] for case in plan["cases"]
+                     if case["id"] in previous and definition(previous[case["id"]]) == definition(case)}
+        kept = [result for result in factory.latestCompliance.get("results", []) if result["case"] in unchanged]
+        if not run:
+            # The plan is the snapshot's ``compliance`` field, with the results kept.
+            factory.latestCompliance = {**plan, "results": kept}
+            snapshotFile, snapshot = self.system.outputMatFactory.saveSnapshot()
+            self.outputJsonFactory.writeResponse(requestId, {
+                "descriptor": self.responseDescriptor(snapshot), "snapshotFile": str(snapshotFile),
+                "cases": len(plan["cases"]), "notImplemented": plan["notImplemented"]})
+            return
+        selected = params.get("cases")
+        cases = [case for case in plan["cases"] if not selected or case["id"] in selected]
+        unknown = set(selected or ()) - {case["id"] for case in plan["cases"]}
+        if unknown:
+            raise KeyError(f"unknown compliance case(s): {', '.join(sorted(unknown))}")
+        started = perf_counter()
+        self.status("compliance", f"{plan['declaration']['standard']}: {len(cases)} case(s); "
+                    f"{len(plan['notImplemented'])} test(s) not implemented")
+        self.outputJsonFactory.writeEvent("compliance.started", requestId, systemName=self.systemName,
+                                          count=len(cases), cases=[case["id"] for case in cases])
+
+        def progress(case: dict[str, Any], result: dict[str, Any]) -> None:
+            index = next(k for k, item in enumerate(cases) if item is case)
+            failed = [item["name"] for item in result["criteria"] if not item["passed"]]
+            self.status("compliance", f"[{index + 1}/{len(cases)}] {case['id']}: "
+                        + ("passed" if result["passed"] else f"FAILED ({', '.join(dict.fromkeys(failed))})")
+                        + f" [{perf_counter() - started:.1f} s]")
+            self.outputJsonFactory.writeEvent("compliance.case", requestId, index=index, **result)
+
+        results = compliance.run(cases, progress)
+        if selected:  # a part of the plan: the kept results of the other cases stay
+            ran = {result["case"] for result in results}
+            results = [*(result for result in kept if result["case"] not in ran), *results]
+        descriptor = {**compliance.report(results, self.system.outputMatFactory.outputDirectory),
+                      "cardsKey": plan["cardsKey"]}
+        summary = descriptor["summary"]
+        # The report is part of the system snapshot (``compliance``), shown and restored with it.
+        factory.latestCompliance = descriptor
+        snapshotFile, snapshot = self.system.outputMatFactory.saveSnapshot()
+        self.status("compliance", f"{summary['passed']} passed, {summary['failed']} failed"
+                    + (", stopped" if summary["stopped"] else "") + f" ({perf_counter() - started:.1f} s); "
+                    f"report {descriptor['files'][0]}")
+        self.outputJsonFactory.writeResponse(requestId, {
+            "descriptor": self.responseDescriptor(snapshot), "snapshotFile": str(snapshotFile),
+            "summary": summary, "reportFiles": descriptor["files"], "stopped": False,
         })
 
     def runRMS(self, requestId: Any, params: dict[str, Any]) -> None:

@@ -1,0 +1,168 @@
+CIGRE14DER (netlist) · CIGRE TB 575 Sec. 6.4.1 DER case (Fig. 6.7): feeders 1 and 2 with the DER units of Table 6.18
+* European MV network of TB 575 Sec. 6.2 as in Fig. 6.7: feeder 1 (nodes 1-11) and feeder 2 (nodes 12-14), each behind
+* its own 220/20 kV transformer, switches S1 (14-8), S2 (6-7), S3 (11-4) open, per unit on 25 MVA / 20 kV,
+* with the generation and storage units of the Sec. 6.4.1 application example (Table 6.18) and nothing else.
+* TB 575 gives only the unit type and Pmax, not the converter control, so each unit uses an existing CodeSim type:
+*   battery 600 kW (node 5)                       -> GFM_D_L_LC  (single loop, adaptive virtual impedance)
+*   battery 200 kW (node 10)                      -> GFM_A_C_LC  (virtual admittance + current PI, circular limiter)
+*   photovoltaic, residential fuel cell, CHP fuel cell -> GFL_C_F_L with an LC filter (C_f added to the bus capacitor)
+*   wind turbine 1.5 MW (node 7)                   -> GFL_C_F_L, the GFL of the Section IV benchmark
+*   CHP diesel (node 9)                            -> SG (synchronous generator, Kundur Ex. 4.1 machine data at 50 Hz)
+* GFM_D_L_LC is the device GFM_D_L_L (internal voltage behind Rf + jLf and Z_VI = kVI max(0, |i|-Ith) e^(j thetaVI),
+*   no inner loops, no current saturation) with its filter capacitor C_f added to the bus capacitor of node 5.
+* Upstream: 220 kV equivalent (S_SC = 5000 MVA, R/X = 0.1, Table 6.14 values) behind the 220/20 kV transformer of
+* Table 6.17 (0.19 + j1.91 ohm, 20 kV side) per feeder, as Sec. 6.4.1 sets the primary transmission voltage to 220 kV.
+* Line charging: half of each line capacitance at its end nodes. Loads: series RL to ground (Table 6.15).
+* Converter ratings are Pmax of Table 6.18; every converter runs at rated active current / power.
+* EMT solver: Radau. BDF rings on the lightly damped (zeta = 5e-4) 8-35 kHz modes of the small line capacitors and fails.
+.options sbase=25meg vbase=20k freq=50 units=pu method=radau threads=1 reltol=1e-3 abstol=1e-5 residualtol=1e-4
+* RMS simulation: the SG speed and regulator are stiff in the RMS model, so use an implicit solver (BDF).
+.options rmsmethod=bdf rmsreltol=1e-3 rmsabstol=1e-5 rmsmaxstep=10m threads=1 
+
+.param faultStart_s=0.10 faultComplete_s=0.101 recoveryStart_s=0.25 recoveryComplete_s=0.2501 faultVoltage=0.5
+* Secondary load tap of the HV/MV transformer (TB 575 Sec. 6.2.2: +-10 % in 0.625 % steps), applied to the source voltage;
+* faultVoltage is the sag relative to this pre-fault voltage.
++ Vtap=1.05
+* Single-loop GFM with AVI (battery, node 5): Rf, Lf = Rv, Lv of the A_C_LC version; AVI: kVI, thetaVI of paper 1
+* Sec. V-A, Ith=1.1 instead of 0.9, so that the AVI is inactive at rated current; droop gain Kp=0.02.
++ DLRf=0.1 DLLf=0.3 DLkVI=0.5 DLIth=1.1 DLthetaVI=0 DLKp=0.02
+* Source voltage after clearing, relative to the pre-fault voltage (1 = full recovery; < 1 = partial recovery).
++ VREC=1
+* Factor of the MV line resistances (1 = TB 575); used to lower the damping of the network resonance.
++ RLINE=1
+* Wind GFL (node 7): same names and values as the Section IV benchmark netlist.
++ GFLSb=1.5meg GFLPref=1 GFLQref=0 GFLCf=0.068 GFLVth=0.9 GFLk=1.5 GFLImax=1.5
+* Battery GFMs (Table 6.18: 600 kW at node 5, 200 kW at node 10), discharging at Pmax. Vref is the internal voltage.
++ BATSb5=600k BATSb10=200k BATPref=1 BATVref=1.1 BATCf=0.1
+* Current limit of BESS 10 (GFM_A circular limiter).
++ BATImax10=1.5
+* Small GFLs (Table 6.18, kW): photovoltaic (PV), residential fuel cell (RFC), CHP fuel cell (CHPFC).
++ PV3=20k PV4=20k PV5=30k PV6=30k PV8=30k PV9=30k PV10=40k PV11=10k RFC5=33k RFC10=14k CHPFC9=212k
+* CHP diesel synchronous generator (310 kW, node 9): active power (own base), inertia constant H (s), AVR set point.
++ SGSb=310k SGPref=1 SGH=1 SGVref=1.035
+* Half line capacitances at the nodes (system pu), from Table 6.12.
++ CL1=0.00107144208 CL2=0.00275079456 CL3=0.00240504552 CL4=0.00044453448 CL5=0.0007978824
++ CL6=0.00058511376 CL7=0.00063450648 CL8=0.00125001576 CL9=0.00041413896 CL10=0.0004179384 CL11=0.00012538152
+* Feeder 2 (overhead, B' = 3.172 uS/km): lines 12-13 (4.89 km), 13-14 (2.99 km); line 14-8 behind the open S1 omitted.
++ CL12=0.00012408864 CL13=0.00019996288 CL14=0.00007587424
+* GFL filter capacitance in system pu per VA of GFL rating
++ cf={GFLCf/25meg}
+
+* Upstream 220 kV source (behind the tap) with the voltage sag (time mode: cleared at recoveryStart_s)
+Xsource source 0 Infbus kA=100
++ Aref=PWL(0 {Vtap} {faultStart_s} {Vtap} {faultComplete_s} {Vtap*faultVoltage} {recoveryStart_s} {Vtap*faultVoltage}
++ {recoveryComplete_s} {Vtap*VREC} 1 {Vtap*VREC})
+* 220 kV equivalent (0.000498 + j0.004975), shared by the two feeders, to the 220 kV bus hv (referred to 20 kV)
+RS_hv source hv 0.000497519
+LS_hv source hv 0.004975186
+* Transformers of Table 6.17 (0.011875 + j0.119375): hv-1 (feeder 1), hv-12 (feeder 2)
+RT_1 hv 1 0.011875
+LT_1 hv 1 0.119375
+RT_12 hv 12 0.011875
+LT_12 hv 12 0.119375
+
+* Bus capacitors: half line capacitance + LC-filter capacitors of the GFLs at the bus
+C1 1 0 {CL1}
+C2 2 0 {CL2}
+C3 3 0 {CL3 + cf*PV3}
+C4 4 0 {CL4 + cf*PV4}
+C5 5 0 {CL5 + cf*(PV5 + RFC5) + BATCf*BATSb5/25meg}
+C6 6 0 {CL6 + cf*PV6}
+C7 7 0 {CL7 + cf*GFLSb}
+C8 8 0 {CL8 + cf*PV8}
+C9 9 0 {CL9 + cf*(PV9 + CHPFC9)}
+C11 11 0 {CL11 + cf*PV11}
+C12 12 0 {CL12}
+C13 13 0 {CL13}
+C14 14 0 {CL14}
+
+* Node 3: photovoltaic 20 kW
+Xpv3 3 0 GFL_C_F_L Sb={PV3} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 4: photovoltaic 20 kW
+Xpv4 4 0 GFL_C_F_L Sb={PV4} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 5: battery 600 kW (GFM, single loop with adaptive virtual impedance; filter capacitor in C5), PV 30 kW, RFC 33 kW
+Xbat5 5 0 GFM_D_L_L Sb={BATSb5} Rf={DLRf} Lf={DLLf} Rg=0 Lg=0 Kp={DLKp} kVI={DLkVI} Ith={DLIth}
++ thetaVI={DLthetaVI} Freeze=0 Pref={BATPref} Vref={BATVref} wref=1
+Xpv5 5 0 GFL_C_F_L Sb={PV5} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+Xrfc5 5 0 GFL_C_F_L Sb={RFC5} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 6: photovoltaic 30 kW
+Xpv6 6 0 GFL_C_F_L Sb={PV6} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 7: wind turbine 1.5 MW (the GFL of the Section IV benchmark)
+Xgfl 7 0 GFL_C_F_L Sb={GFLSb} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Vth={GFLVth} K1={GFLk} Imax={GFLImax}
++ Idref={GFLPref} Iqref={-GFLQref}
+* Node 8: photovoltaic 30 kW
+Xpv8 8 0 GFL_C_F_L Sb={PV8} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 9: photovoltaic 30 kW, CHP fuel cell 212 kW, CHP diesel 310 kW
+Xpv9 9 0 GFL_C_F_L Sb={PV9} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+Xchpfc9 9 0 GFL_C_F_L Sb={CHPFC9} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* SG machine data on its own base: Kundur Ex. 4.1 (the SG defaults) with the rotor resistances for 50 Hz
+* (T'd0 = 8 s, T''d0 = 0.03 s, T''q0 = 0.07 s); M = 2H; governor droop Kg and damping D are the SG defaults.
+Xchpd9 9 0 SG Sb={SGSb} Rfd=0.0007261049 R1d=0.0341046307 R1q=0.0780597026 M={2*SGH}
++ Pref={SGPref} Vdref={SGVref} Vqref=0 wref=1
+* Node 10: battery 200 kW (GFM), photovoltaic 40 kW, RFC 14 kW
+Xbat10 10 0 GFM_A_C_LC Sb={BATSb10} Lv=0.3 Rv=0.1 Lf=0.07 Imax={BATImax10} Kp=0.05 Kp_cc=20 Ki_cc=5
++ C={(CL10 + cf*(PV10 + RFC10))*25meg/BATSb10 + BATCf} Pref={BATPref} Vref={BATVref} wref=1
+Xpv10 10 0 GFL_C_F_L Sb={PV10} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+Xrfc10 10 0 GFL_C_F_L Sb={RFC10} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+* Node 11: photovoltaic 10 kW
+Xpv11 11 0 GFL_C_F_L Sb={PV11} L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02 Idref=1 Iqref=0
+
+* Lines (Table 6.12; S1, S2 and S3 open, so lines 14-8, 6-7 and 11-4 are omitted)
+R1_2 1 2 {0.08830125*RLINE}
+L1_2 1 2 0.126195
+R2_3 2 3 {0.13840125*RLINE}
+L2_3 2 3 0.197795
+R3_4 3 4 {0.019100625*RLINE}
+L3_4 3 4 0.0272975
+R3_8 3 8 {0.04070625*RLINE}
+L3_8 3 8 0.058175
+R4_5 4 5 {0.017535*RLINE}
+L4_5 4 5 0.02506
+R5_6 5 6 {0.04822125*RLINE}
+L5_6 5 6 0.068915
+R7_8 7 8 {0.052291875*RLINE}
+L7_8 7 8 0.0747325
+R8_9 8 9 {0.01002*RLINE}
+L8_9 8 9 0.01432
+R9_10 9 10 {0.024110625*RLINE}
+L9_10 9 10 0.0344575
+R10_11 10 11 {0.010333125*RLINE}
+L10_11 10 11 0.0147675
+R12_13 12 13 {0.15586875*RLINE}
+L12_13 12 13 0.11185875
+R13_14 13 14 {0.09530625*RLINE}
+L13_14 13 14 0.06839625
+
+* Loads (Table 6.15, to ground)
+Rload1 1 0 1.1948643729138855
+Lload1 1 0 0.2792856824980968
+Rload3 3 0 42.468763552332916
+Lload3 3 0 17.68182891890171
+Rload4 4 0 54.49438202247191
+Lload4 4 0 13.657579529374406
+Rload5 5 0 32.33333333333333
+Lload5 5 0 8.103497187428813
+Rload6 6 0 42.92035398230088
+Lload6 6 0 10.75685467357807
+Rload7 7 0 236.11111111111111
+Lload7 7 0 146.32852434517696
+Rload8 8 0 40.08264462809917
+Lload8 8 0 10.0456576703663
+Rload9 9 0 31.481481481481477
+Lload9 9 0 19.510469912690258
+Rload10 10 0 42.28924202649502
+Lload10 10 0 12.55242651758491
+Rload11 11 0 71.3235294117647
+Lload11 11 0 17.875361442857677
+Rload12 12 0 1.1842267389555035
+Lload12 12 0 0.27776011702773196
+Rload13 13 0 531.25
+Lload13 13 0 329.23917977664814
+Rload14 14 0 37.70562755279339
+Lload14 14 0 17.99319144969302
+
+.tran 10u 0.6
+.probe tran V5=vm(5) V7=vm(7) V9=vm(9) V10=vm(10)
++ Ibat5=par('hypot(@xbat5[imd], @xbat5[imq])')
++ Ibat10=par('hypot(@xbat10[ild], @xbat10[ilq])')
+.end

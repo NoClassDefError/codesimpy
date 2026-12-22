@@ -1,0 +1,30 @@
+RfG · SG_TG_PSS (netlist)
+* Synchronous generator with governor, turbine and PSS (Kundur Example 4.1 machine, 555 MVA, H = 3.5 s)
+* under the RfG (EU 2016/631) compliance tests with Svenska kraftnät's parameters (EIFS 2018:2), type D.
+* The infinite bus Xgrid behind SCR, rho is the test source (source=Xgrid). Simulate runs the plain
+* system with the voltage dip below (the type D profile's 0.25 pu, cleared after 0.15 s).
+.options sbase=555meg freq=50 units=pu method=radau rmsmethod=lsoda reltol=1e-4 abstol=1e-6 residualtol=1e-7
+* Set values the tests change: active power and AVR set points, governor dead band (Hz), droop and
+* range (pu of Pmax), PSS gain.
+.param Pset=0.9 Vset=1.0 fDb=0.5 fDroop=0.08 fRange=1 Kpss=20
+.param SCR=10 rho=0.1 faultVoltage=0.25
++ faultStart_s=0.3 faultComplete_s=0.301 recoveryStart_s=0.45 recoveryComplete_s=0.451
+
+* Generator at the terminal. Rfd, R1d and R1q give the machine's open-circuit time constants at 50 Hz;
+* M = 2 H wBase.
+Xeut pcc 0 SG_TG_PSS Pref={Pset} Vdref={Vset} Vqref=0 wref=1
++ Rfd=0.0007261049026225609 R1d=0.03410463066254901 R1q=0.07805970255222364 M=2199.1
++ db={fDb/50} R={fDroop} dPmax={fRange} Kpss={Kpss}
+
+* Terminal capacitor (the bus's voltage port).
+Cpcc pcc 0 0.068
+
+* Test source: grid branch from the short-circuit ratio, and the infinite bus.
+Lgrid pcc grid {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
+Xgrid grid 0 Infbus
++ Aref=PWL(0 1 {faultStart_s} 1 {faultComplete_s} {faultVoltage} {recoveryStart_s} {faultVoltage} {recoveryComplete_s} 1)
+
+.compliance rfg eut=Xeut terminal=pcc category=SPGM-D Srated=555meg source=Xgrid
+
+.tran 1m 3 0 10m
+.end

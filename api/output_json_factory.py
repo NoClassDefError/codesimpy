@@ -41,6 +41,7 @@ class OutputJsonFactory:
         # (simulation, busIds, signals) of the last buildSignals call in getDescriptor.
         self._signalsCache: tuple[Any, list[str], list[dict[str, Any]]] | None = None
         self.latestInteractionAnalysis: dict[str, Any] = {}
+        self.latestCompliance: dict[str, Any] = {}  # Compliance.report descriptor of the last run
         self.latestRMS: dict[str, Any] = {}  # RMS result without its waveforms (serializeRMS)
         # (RMS result, RMS+Delta result) of outputMatFactory whose waveforms the extension
         # holds (streamed as rms.chunk, or sent in an earlier descriptor): left out of the next.
@@ -283,6 +284,7 @@ class OutputJsonFactory:
             "measurements": simulation.get("measurements", {}),
             "smallSignal": self.latestSmallSignal,
             "interactionAnalysis": self.latestInteractionAnalysis,
+            "compliance": self.latestCompliance,
             "rmsSimulation": self.latestRMS,
             "powerFlow": self.serializePowerFlow() if powerFlow else {"available": False},
         }

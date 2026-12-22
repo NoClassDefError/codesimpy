@@ -97,14 +97,6 @@ With the event, the knots after $t_{fs}$ use $t_{clr}$ in place of $t_{rs}$; kno
   - Buses (after reduction)
   - States
   - Units
-* - [`SMIB_NL__GFM_A_C_L`](#sys-smib-gfm-acl)
-  - 1
-  - 10
-  - GFM; PCC reduced exactly
-* - [`SMIB_NL__GFL_C_F_L`](#sys-smib-gfl-l)
-  - 1
-  - 8
-  - GFL, embedded grid impedance
 * - [`SMIB_NL__SG`](#sys-smib-sg)
   - 2
   - 15
@@ -117,16 +109,37 @@ With the event, the knots after $t_{fs}$ use $t_{clr}$ in place of $t_{rs}$; kno
   - 4
   - 30
   - GFM bus 9, GFL bus 7
+* - `IEEE1547_NL__GFM_A_C_LC`
+  - 2
+  - 14
+  - A-GFM, angle held outside Vth..Vhi; compliance example
+* - `IEEE1547_NL__GFM_D_L_L`
+  - 2
+  - 11
+  - D-GFM + PCC capacitor, voltage-based angle hold; compliance example
+* - `IEEE1547_NL__GFL_C_F_L`
+  - 2
+  - 13
+  - GFL with feedforward K and reactive-current-priority FRT + PCC capacitor; compliance example
+* - `RFG_NL__SG_TG_PSS`
+  - 1
+  - 17
+  - SG with governor, turbine and PSS + terminal capacitor, infinite bus behind SCR 10; RfG compliance example (type D, source=Xgrid)
 :::
 
-`TEST5_NL__GFM_A_C_L__GFL_C_F_L` tests the reduction of buses without a voltage device; it is described in the [guide](./guide.md) and in its file.
+The three `IEEE1547_NL__*` systems are the examples of the compliance tests (`.compliance` / `.ctest`
+cards, `COMPLIANCE_PLAN.md`). Each puts one converter at the PCC behind the grid branch `SCR`, `rho`
+to the infinite bus `Xgrid`, which is the test source (`source=Xgrid`); `Pset` (and `Qset` for the GFL)
+drive the converter's references. The converters are the built-in
+[GFM\_A\_C\_LC](#cmp-GFM_A_C_LC), [GFM\_D\_L\_L](#cmp-GFM_D_L_L) and [GFL\_C\_F\_L](#cmp-GFL_C_F_L), with the
+default parameters (Table II of the recurrent-limiting paper) on their own base (5 MVA GFMs, 1.5 MVA GFL).
 
-All built-in systems use the solver `radau` (symbolic Jacobian) with `reltol=1e-4 abstol=1e-6` and a maximum step of 10 ms (`.tran tstep tstop 0 10m`): the converter models are stiff, and the tolerances, not the step limit, set the accuracy. TEST5 uses `reltol=1e-6 abstol=1e-8`, as its reduced GFM terminal voltage amplifies integration errors.
+All built-in systems use the solver `radau` (symbolic Jacobian) with `reltol=1e-4 abstol=1e-6` and a maximum step of 10 ms (`.tran tstep tstop 0 10m`): the converter models are stiff, and the tolerances, not the step limit, set the accuracy.
 
 (sys-smib)=
 ## 2. SMIB — single unit on an infinite bus
 
-All SMIB systems use one infinite bus behind a grid impedance set by the short-circuit ratio and the R/X ratio $\rho$ (on the unit base $S_b = 8100$ VA, $V_b = 1$):
+The SMIB system uses one infinite bus behind a grid impedance set by the short-circuit ratio and the R/X ratio $\rho$ (on the unit base $S_b = 8100$ VA, $V_b = 1$):
 
 $$
 \begin{aligned}
@@ -135,78 +148,10 @@ L_g &= \frac{1}{\mathrm{SCR}\sqrt{1+\rho^2}},\qquad R_g=\rho\,L_g\\
 \end{aligned}
 $$
 
-Depending on the unit, the grid impedance is either a network branch (`SMIB_NL__SG`, whose terminal capacitor is the PCC voltage port; `SMIB_NL__GFM_A_C_L`, whose PCC has no voltage port and is reduced exactly) or embedded in the unit (`SMIB_NL__GFL_C_F_L`: the unit is a current port on the infinite bus, with no branch).
-
-(sys-smib-gfm-acl)=
-### 2.1 SMIB\_NL\_\_GFM\_A\_C\_L
-
-`systems/SMIB_NL__GFM_A_C_L.cir` (the example of the [guide](./guide.md))
-
-[GFM\_A\_C\_L](#cmp-GFM_A_C_L) has no capacitor, so it is a current port. It is joined to the infinite bus by the grid branch $R_g+jL_g$; the PCC has no voltage device and is removed exactly (`RLGrid.localDAEreduction`), and `V(pcc)`, `P(pcc)` remain available.
-
-```{code} text
-bus "pcc":  GFM_A_C_L (I-port) ──── Rg + jLg ──── bus "inf":  Infbus (V-port)
-```
-
-#### Parameters
-
-:::{list-table}
-:header-rows: 1
-
-* - Name
-  - Default
-  - Meaning
-* - `SCR`, `rho`
-  - 2, 0.1
-  - grid strength and R/X ($L_g=0.4975$, $R_g=0.0498$)
-* - `faultStart_s`, `faultComplete_s`
-  - 0.2, 0.201
-  - fault ramp
-* - `recoveryStart_s`, `recoveryComplete_s`
-  - 1.0, 1.001
-  - recovery ramp
-* - `faultVoltage`
-  - 0.5
-  - residual voltage
-:::
-
-On the `Xvsg` card: `Lf=0.07 Rv=0.05 Lv=0.01 Imax=1.5 Kp=0.05 Kp_cc=20 Ki_cc=5`, references `Pref=1 Vref=1.1 wref=1`. Run: 2 s, output step 0.1 ms. Probes: `delta`, `Ppcc`, `Vpcc`. Angle-based clearing: [guide, step 8](./guide.md).
-
-(sys-smib-gfl-l)=
-### 2.2 SMIB\_NL\_\_GFL\_C\_F\_L
-
-`systems/SMIB_NL__GFL_C_F_L.cir`
-
-LVRT benchmark: [GFL\_C\_F\_L](#cmp-GFL_C_F_L) with the grid impedance embedded (its PLL measures the reconstructed terminal voltage), on a single infinite bus.
-
-```{code} text
-bus "pcc" (the infinite bus):  Infbus (V-port)  +  GFL_C_F_L (I-port, embeds Rg + jω0Lg)
-```
-
-:::{list-table}
-:header-rows: 1
-
-* - Name
-  - Default
-  - Meaning
-* - `SCR`, `rho`
-  - 2, 0.25
-  - $L_g=0.4851$, $R_g=0.1213$
-* - `Pref`, `Qref`
-  - 1, −0.1
-  - $I_{d,ref}=$`Pref`, $I_{q,ref}=-$`Qref` (so $Q=V\cdot$`Qref`; the default absorbs reactive power)
-* - `K1`, `Id2`
-  - 1, 1.0
-  - FRT gain and active current
-* - `faultStart_s` … `recoveryComplete_s`, `faultVoltage`
-  - 0.3, 0.301, 0.6, 0.601; 0.5
-  - time profile
-:::
-
-On the `Xgfl` card: `KpPll=0.2 KiPll=0.2`, $L_g$ and $R_g$ from `SCR` and `rho`. Run: 1 s, output step 0.1 ms, `residualtol=1e-3`. Signals include the reconstructed $v_d,v_q$, P, Q, the FRT blend $m$, the FRT current references, the raw and limited PLL frequency and the PLL angle error $\theta-\theta_{grid}$.
+In `SMIB_NL__SG` the grid impedance is a network branch, and the generator's terminal capacitor is the PCC voltage port. The `IEEE1547_NL__*` compliance examples ([1.5](#sys-list)) use the same grid branch in front of their test source.
 
 (sys-smib-sg)=
-### 2.3 SMIB\_NL\_\_SG
+### 2.1 SMIB\_NL\_\_SG
 
 `systems/SMIB_NL__SG.cir`
 
@@ -362,7 +307,7 @@ Lines are series RL branches; each line's charging capacitance is split half to 
 #### Units
 
 - **GFM at bus 9**: [GFM\_A\_C\_LC](#cmp-GFM_A_C_LC) with $L_v=0.3$, $R_v=0.1$, $L_f=0.07$, $I_{max}=1.5$, $K_p=0.05$, $K_{p,cc}=20$, $K_{i,cc}=5$; references `VSGPref` 1, `VSGVref` 1.1, `VSGwref` 1.
-- **GFL at bus 7**: [GFL\_C\_F\_L](#cmp-GFL_C_F_L) with `L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02` on its card; parameters `GFLPref` 1, `GFLQref` 0. The references are $I_{d,ref}=$`GFLPref`, $I_{q,ref}=-$`GFLQref` (so $Q=V\cdot$`GFLQref`); other device parameters (`Vth`, `K1`, `Id2`, `Imax`) can be added to the card.
+- **GFL at bus 7**: [GFL\_C\_F\_L](#cmp-GFL_C_F_L) with `L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02` on its card; parameters `GFLPref` 1, `GFLQref` 0. The references are $I_{d,ref}=$`GFLPref`, $I_{q,ref}=-$`GFLQref` (so $Q=V\cdot$`GFLQref`); other device parameters (`Vth`, `K1`, `Imax`) can be added to the card.
 
 #### Disturbance
 
