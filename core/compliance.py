@@ -156,6 +156,15 @@ class Compliance:
             "rocofClause": "5.5.5 (IEEE 1547-2018 Table 21)",
             "continuous": {"VL": 0.88, "VH": 1.10, "fL": 58.8, "fH": 61.2},
             "frequencyRideThrough": {"lfrt": 57.0, "hfrt": 61.8, "hold": 299.0},
+            # IEEE 1547-2018 Table 18, default shall-trip settings (Hz, clearing time s): the trip proxy
+            # of the voltage and phase tests (1547.1 disables only the voltage trip there, 5.4.4.2, 5.4.7).
+            "frequencyTrip": (("OF2", 1, 62.0, 0.16), ("OF1", 1, 61.2, 300.0),
+                              ("UF1", -1, 58.5, 300.0), ("UF2", -1, 56.5, 0.16)),
+            "frequencyTripClause": "IEEE 1547-2018 Table 18",
+            # The tool's "returns to operating point" and "positively damped" are not criteria here:
+            # positively damped oscillations are only permitted (1547-2018 6.4.2.3.3, 6.4.2.7.1; 1547.1
+            # 5.4.4.5, 5.4.7.6, 5.5.6.4). Loss of synchronism shows as a trip (the frequency trip proxy).
+            "toolCriteria": False,
             "phaseJump": 20.0,  # Table 9, conditions E and F
             # Abnormal performance categories (category= is required).
             "categories": ("I", "II", "III"),
@@ -350,9 +359,14 @@ class Compliance:
     OPERATING_POINT = (0.05, 0.02)  # back at the pre-disturbance point: |dP| (pu) and |dv| (pu)
     RESPONSE_S = 10.0     # constant pf / Q and watt-var: 90 % of the step within 10 s
     PSMALL = 0.05         # small-signal power step of the frequency-droop test, pu of Prated (manufacturer's)
+    # Trip proxy, equipment protection: the one-cycle average of |i| above itrip= (default Imax, the
+    # declared maximum current capability) for ttrip= (default 0: the averaging window is the delay).
+    # IEEE 2800-2022 9.4: instantaneous overcurrent protection uses filtered quantities with at least a
+    # one-cycle measurement window; F.4 and NERC Alert R-2023-03-14-01 (1c): set on the maximum
+    # current capability. 1547-2018 Table 18 footnote b allows protection of the DER equipment.
 
     COMPLIANCE_KEYS = {"eut", "terminal", "category", "normal", "srated", "prated", "pmin", "qinj", "qabs",
-                       "imax", "scr", "xr", "source"}
+                       "imax", "scr", "xr", "source", "itrip", "ttrip", "trip"}
     CTEST_KEYS = {"power", "conditions", "profile", "repeat", "hold", "char", "vref", "model", "pf", "q",
                   "limit", "tref"}
 
@@ -398,7 +412,10 @@ class Compliance:
 
         # The test bench: the netlist, the measurements at the terminal and, without source=, a
         # test source behind the Thevenin impedance (its R and X are .param values set per case).
-        cards = [f".probe ct_v=VM({terminal}) ct_p=P({terminal}) ct_q=Q({terminal})"]
+        # The angles of the terminal and of the source node give the terminal frequency (trip proxy).
+        sourceNode = elements[source]["nodes"][0].lower() if source else "ct_source"
+        cards = [f".probe ct_v=VM({terminal}) ct_p=P({terminal}) ct_q=Q({terminal})"
+                 f" ct_a=VP({terminal}) ct_as=VP({sourceNode})"]
         if not source:
             cards += [".param ct_r=0.01 ct_x=0.1",
                       "Xct_source ct_source 0 Infbus kA=1000 Aref=1",
@@ -437,7 +454,11 @@ class Compliance:
             "scr": None if source else [number(value, location) for value in settings.get("scr", "3").split(",")],
             "xr": None if source else number(settings.get("xr", "3"), location),
             "drivenSetValues": sorted({name for _, _, names in self.drivers for name in names}),
+            "tripSignal": settings.get("trip", "trip"),
         }
+        self.declaration["Itrip"] = (number(settings["itrip"], location) if "itrip" in settings
+                                     else self.declaration["Imax"])
+        self.declaration["ttrip_s"] = number(settings["ttrip"], location) if "ttrip" in settings else 0.0
         if not source and min(self.declaration["scr"]) <= 0:
             raise SyntaxError(".compliance: scr must be positive", location)
 
@@ -554,7 +575,8 @@ class Compliance:
                 modes = {segment["mode"] for segment in segments}
                 case["criteria"] = [
                     "no trip",
-                    *(["returns to operating point"] if spec["family"] != "steps" else []), "positively damped",
+                    *((["returns to operating point"] if spec["family"] != "steps" else []) + ["positively damped"]
+                      if S.get("toolCriteria", True) else []),
                     *(["current kept"] if "mandatory" in modes else []),
                     *(["momentary cessation"] if "cessation" in modes else []),
                     *(["restore output"] if any(segment["restore"] for segment in segments) else []),
@@ -1004,6 +1026,7 @@ class Compliance:
         """
         spec = self.standard["tests"][case["test"]]
         clause, family, mra = spec["criteria"], spec["family"], self.standard["mra"]
+        toolCriteria = self.standard.get("toolCriteria", True)  # returns to operating point, positively damped
         criteria: list[dict[str, Any]] = []
         if simulation is None or error:
             criteria.append({"name": "simulation", "clause": clause, "passed": False, "measured": None,
@@ -1049,8 +1072,8 @@ class Compliance:
                                  "window": [begin, stop], "note": f"condition {label}, mandatory operation"})
                 # Positively damped during mandatory operation: small at the end of the condition, or
                 # at most half of the amplitude early in the condition.
-                for title, x, span, slow, floor in (("|i|", i, 0.1, False, self.OSCILLATION),
-                                                    ("slow P", Pa, 0.5, True, self.SLOW)):
+                for title, x, span, slow, floor in ((("|i|", i, 0.1, False, self.OSCILLATION),
+                                                     ("slow P", Pa, 0.5, True, self.SLOW)) if toolCriteria else ()):
                     early = oscillation(x, begin + 0.05, min(begin + 0.05 + span, stop), slow)
                     late = oscillation(x, max(stop - span, begin + 0.05), stop, slow)
                     if late is not None:
@@ -1184,13 +1207,13 @@ class Compliance:
                 previous = expected
 
         end = tu[-1]
-        if family == "steps":
+        if toolCriteria and family == "steps":
             criteria.append({"name": "positively damped", "clause": clause,
                              "passed": bool(worst[0] < self.OSCILLATION and worst[1] < self.SLOW),
                              "measured": worst[0], "limit": self.OSCILLATION, "unit": "pu", "window": None,
                              "note": f"largest oscillation at the end of a step (step {worst[2]}): |i|; "
                                      f"slow P {worst[1]:.3g} pu (limit {self.SLOW:g})"})
-        else:
+        elif toolCriteria:
             dP, dv = abs(float(Pa[-1]) - P0), abs(float(va[-1]) - v0)
             criteria.append({"name": "returns to operating point", "clause": clause,
                              "passed": bool(dP <= self.OPERATING_POINT[0] and dv <= self.OPERATING_POINT[1]),
@@ -1211,15 +1234,67 @@ class Compliance:
                              "note": "ROCOF of the applied frequency ramps"})
         device = next((signals for key, signals in simulation["signals"].get("devices", {}).items()
                        if key.lower().endswith(f"-{self.eutIndex}")), {})
-        if "trip" in device:
-            trip = np.asarray(device["trip"], dtype=float)
+        tripName = next((key for key in device if key.lower() == self.declaration["tripSignal"].lower()), None)
+        if tripName is not None:
+            trip = np.asarray(device[tripName], dtype=float)
             tripped = np.flatnonzero(trip > 0.5)
             criteria.append({"name": "no trip", "clause": clause, "passed": not tripped.size,
                              "measured": float(t[tripped[0]]) if tripped.size else None, "limit": None, "unit": "s",
-                             "window": None, "note": "trip signal of the device"})
+                             "window": None, "note": f"trip signal {tripName} of the device"})
         else:
-            criteria.append({"name": "no trip", "clause": clause, "passed": True, "measured": None, "limit": None,
-                             "unit": "", "window": None, "note": "the device has no trip signal: it stays connected"})
+            # Trip proxy (the device has no protection model). A condition counts once it has held for
+            # its clearing time (m samples: a window sum of the cumulative count, O(n)); measured: the
+            # time of the trip.
+            # Equipment protection (see ITRIP): the one-cycle average of |i| above Itrip for ttrip.
+            itrip, ttrip = self.declaration["Itrip"], self.declaration["ttrip_s"]
+            m = max(1, int(np.ceil(ttrip / dt)))
+            count = np.r_[0, np.cumsum(ia > itrip)]
+            held = np.flatnonzero(count[m:] - count[:-m] == m) + m - 1
+            at = float(tu[held[0]]) if held.size else None
+            criteria.append({"name": "no trip", "clause": "IEEE 2800-2022 9.4, F.4", "passed": at is None,
+                             "measured": at, "limit": None, "unit": "s",
+                             "window": [at - ttrip - cycle, at] if at is not None else None,
+                             "note": f"trip proxy, equipment protection: one-cycle average of |i| above {itrip:.3g} pu"
+                                     + (f" for {ttrip:.3g} s" if ttrip else "")
+                                     + f" (largest {float(ia.max()):.3g} pu)"})
+            # Frequency trip (default settings), except in the frequency tests, which disable it: the
+            # terminal frequency from the angle of the terminal against the source node, and the source's
+            # own frequency and phase.
+            settings = self.standard.get("frequencyTrip")
+            if settings and family != "frequency" and "ct_a" in probes and "ct_as" in probes:
+                # VP is relative to the reference bus, the test source: undefined (NaN) or noise while the
+                # source or the terminal is near 0 V. The angle only advances between samples where both
+                # are above 30 % voltage (the measurement is blocked otherwise and picks up again without
+                # a jump, as a relay that resynchronizes); each increment is wrapped to (-pi, pi].
+                source = case["source"]
+                raw = np.asarray(probes["ct_a"], dtype=float) - np.asarray(probes["ct_as"], dtype=float)
+                measured = (np.isfinite(raw) & (np.asarray(probes["ct_v"], dtype=float) > 0.3)
+                            & (np.interp(t, source["time_s"], source["A"]) > 0.3))
+                step = np.diff(np.where(measured, raw, 0.0))
+                step = np.where(measured[1:] & measured[:-1], (step + np.pi) % (2 * np.pi) - np.pi, 0.0)
+                angle = np.r_[0.0, np.cumsum(step)]
+                theta = np.interp(tu, t, angle) + np.interp(tu, source["time_s"], source["ph"])
+                f = avg(self.frequency * np.interp(tu, source["time_s"], source["w"])
+                        + np.gradient(theta, tu) / (2 * np.pi))
+                f[:n] = self.frequency  # the one-cycle average is not filled yet
+                fscale = self.frequency / self.standard.get("nominal_Hz", 60.0)
+                first = None
+                # 1547-2018 6.5.1: the frequency trip acts only while the voltage is above 30 % of nominal.
+                energized = va > 0.3
+                for name, sign, level, clearing in settings:
+                    m = max(1, int(np.ceil(clearing / dt)))
+                    count = np.r_[0, np.cumsum((sign * (f - level * fscale) > 0) & energized)]
+                    held = np.flatnonzero(count[m:] - count[:-m] == m) + m - 1  # empty when m > the run
+                    if held.size and (first is None or tu[held[0]] < first[0]):
+                        first = (float(tu[held[0]]), name, level * fscale, clearing)
+                criteria.append({
+                    "name": "no trip", "clause": self.standard["frequencyTripClause"], "passed": first is None,
+                    "measured": first[0] if first else None, "limit": None, "unit": "s",
+                    "window": [first[0] - first[3], first[0]] if first else None,
+                    "note": (f"trip proxy, frequency trip {first[1]} ({first[2]:.4g} Hz, {first[3]:g} s)" if first else
+                             "trip proxy, frequency trip at the default settings")
+                            + (f": terminal frequency {float(f[energized].min()):.4g} to {float(f[energized].max()):.4g} Hz"
+                               " while above 30 % voltage" if energized.any() else ": the voltage is never above 30 %")})
         k = max(1, tu.size // 2000)
         return {
             "case": case["id"], "passed": all(item["passed"] for item in criteria), "criteria": criteria,

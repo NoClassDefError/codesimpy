@@ -10,7 +10,7 @@ IEEE1547 · GFM_D_L_L (netlist)
 + faultStart_s=0.3 faultComplete_s=0.301 recoveryStart_s=0.6 recoveryComplete_s=0.601
 
 * Device under test at the PCC (a current port; the filter capacitor is the PCC voltage port).
-Xeut pcc 0 GFM_D_L_L Pref={Pset} Vref={Vref} wref=1
+Xeut pcc 0 GFM_D_L_L Pref={Pset} Vref={Vref} wref=1 kVI=2
 Cpcc pcc 0 {Cf}
 
 * Test source: grid branch from the short-circuit ratio, and the infinite bus.
@@ -20,6 +20,11 @@ Xgrid grid 0 Infbus
 
 .compliance ieee1547.1-2020 eut=Xeut terminal=pcc category=II normal=B source=Xgrid
 + Srated=5meg Prated=1 Pmin=0.2 Imax=1.5
+* Trip proxy (the device has no trip signal): equipment protection trips when the one-cycle average
+* of |i| is above itrip (pu of Srated; default Imax, the maximum current capability: IEEE 2800-2022
+* 9.4, F.4; NERC Alert R-2023-03-14-01) for ttrip (s; default 0). trip= names a device trip signal
+* instead. The frequency trip uses the IEEE 1547-2018 Table 18 defaults.
++ itrip=1.5 ttrip=0
 .ctest lvrt power=1,0.3
 .ctest hvrt profile=separate power=1
 .ctest pcrt

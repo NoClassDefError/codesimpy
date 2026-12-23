@@ -177,8 +177,21 @@ The trip tests become possible for devices that output a `trip` signal (phase 5)
 
 **Trip detection.** Device models usually have no protection. A case counts as *tripped* when
 
-2. the device outputs a `trip` signal that rises above 0.5 (optional convention), or
-2. if it did not include trip signal then just stay connected.
+1. the device outputs a trip signal (`trip`, or the name given by `trip=`) that rises above 0.5, or,
+   without one, when a trip proxy acts:
+2. *equipment protection*: the one-cycle average of \|i\| at the terminal is above `itrip` (default
+   `Imax`) for `ttrip` (default 0), all tests. The one-cycle window is the minimum of IEEE 2800-2022
+   9.4 ("filtered quantities … at least one cycle (of fundamental frequency) measurement window");
+   the threshold is the maximum current capability (IEEE 2800-2022 F.4; NERC Alert R-2023-03-14-01,
+   recommendation 1c). For comparison, the NERC 2022 Odessa report (p. 6–7) found unfiltered IGBT
+   protection at 1.4 / 1.5 pu of rated current with no time delay, the cause of 459 MW of tripping;
+3. *frequency trip* (IEEE 1547-2018 Table 18 default settings, scaled by f_N / 60: OF2 62 Hz 0.16 s,
+   OF1 61.2 Hz 300 s, UF1 58.5 Hz 300 s, UF2 56.5 Hz 0.16 s): the terminal frequency, from the
+   angle of the terminal against the source node (`VP`), all but the frequency tests (1547.1
+   disables only the trip function under test: the voltage trip in 5.4.4.2 and 5.4.7). A device
+   that loses synchronism trips here.
+
+The voltage trip settings (Tables 11–13) are not used: the ride-through tests disable them.
 
 ## 2. Test settings in the `.cir` file
 
@@ -206,6 +219,9 @@ One card per file. It names the standard, the device under test and its ratings.
 | `scr` | short-circuit ratios of the test source to test with (Annex G: at least 3) | `3,20` |
 | `xr` | X/R of the test source impedance (Annex G: at least 3) | `3` |
 | `source` | optional: an existing `Infbus` instance to use as the test source (see 2.4) | `Xgrid` |
+| `itrip` | trip proxy: equipment protection current, pu of `Srated` (default `Imax`) | `1.5` |
+| `ttrip` | trip proxy: time the one-cycle average stays above `itrip` before it trips, s (default 0) | `0` |
+| `trip` | name of the device's trip signal, used instead of the proxies (default `trip`) | `prot` |
 
 ### 2.2 `.ctest`: which tests to run
 
@@ -407,14 +423,19 @@ class Compliance:
 
 | Criterion | Used by | Definition |
 |---|---|---|
-| no trip | all | section 1, trip detection |
+| no trip | all | section 1, trip detection (device signal, or the equipment-protection and frequency-trip proxies) |
 | current kept | `lvrt`, `hvrt` (mandatory operation), `lfrt`, `hfrt` | one-cycle \|i\| ≥ 80 % of pre-fault, after the first 2 cycles of the condition |
 | restore output | `lvrt`, `hvrt` | active current ≥ 80 % of pre-fault within 0.4 s after \|v\| is back in the continuous region (widened to the pre-fault terminal voltage ± 0.02 pu when the source is behind an impedance) |
-| positively damped | ride-through | oscillation of \|i\| and slow oscillation of P decay during the condition and are gone at the end of the run (notebook thresholds 0.02 / 0.05 pu, written in the report as tool settings) |
+| positively damped | ride-through, not IEEE 1547.1 | oscillation of \|i\| and slow oscillation of P decay during the condition and are gone at the end of the run (notebook thresholds 0.02 / 0.05 pu, written in the report as tool settings) |
+| returns to operating point | ride-through, not IEEE 1547.1 | \|ΔP\| ≤ 0.05 pu and \|Δv\| ≤ 0.02 pu at the end of the run |
 | Eq. (1) band | `pf`, `q`, `voltvar`, `wattvar`, `voltwatt`, `freqwatt_*` | Y_final against Y(X_final ± 1.5·MRA_X) ∓ 1.5·MRA_Y |
 | response time | `voltvar`, `voltwatt`, `freqwatt_*` | Y(Tr) ≥ Y_initial + 90 % of (Y_final − Y_initial), in the Eq. (1) band with Tr as X |
 | ROCOF | `lfrt`, `hfrt` | the applied slope is at or above the category's ROCOF limit and the case passed |
 | limit | `limitp` | P within 1.5·MRA_P of the limit |
+
+IEEE 1547.1 has neither "positively damped" nor "returns to operating point": positively damped
+oscillations are only *permitted* (1547-2018 6.4.2.3.3, 6.4.2.7.1; 1547.1 5.4.4.5, 5.4.7.6,
+5.5.6.4), and it has no operating-point criterion. Loss of synchronism shows there as a frequency trip.
 
 ## 4. API (`api/cli.py`)
 
