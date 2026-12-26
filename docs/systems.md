@@ -7,7 +7,7 @@ How CodeSim assembles devices into a network, and every built-in system: the net
 (sys-network)=
 ## 1. Network model
 
-Every built-in system is a netlist that `NetlistSystem` turns into a list of devices and an RL network for `RLGrid` (see the [guide](./guide.md) for the netlist syntax). Units, frames and port conventions are those of the [component reference](#cmp-conventions): per unit of the system base, normalized time $\tau=\omega_b t$, stationary $\alpha\beta$ frame, generator convention.
+Every built-in system is a netlist that `NetlistSystem` turns into a list of devices and an RL network for `RLGrid` (see the [netlist reference](./guide-netlist-reference.md) for the syntax). Units, frames and port conventions are those of the [component reference](#cmp-conventions): per unit of the system base, normalized time $\tau=\omega_b t$, stationary $\alpha\beta$ frame, generator convention.
 
 (sys-rlgrid)=
 ### 1.1 Branch and bus equations
@@ -73,7 +73,7 @@ A `.meas tran ... WHEN` card clears the fault when the GFM load angle reaches a 
   - Direction
   - Eligible from
   - Voltage after detection
-* - SMIB GFM ([guide, step 8](./guide.md))
+* - SMIB GFM ([guide, step 8](#guide-n-event))
   - $\sin\!\big((\delta-\theta_{clr})/2\big)$, $\theta_{clr}$ = `clearAngle`
   - `CROSS=1`
   - $t_{fs}$ + `minimumFault`

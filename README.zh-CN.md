@@ -1,4 +1,4 @@
-# CodeSim：用符号方程构建电力系统
+# CodeSim：面向工程师与 AI 的开源电力系统仿真
 
 [English](README.md) | 简体中文
 
@@ -6,17 +6,17 @@
   <img src="Icon.png" alt="CodeSim 图标" width="160">
 </p>
 
-CodeSim 是一个以 Python 为核心的工具包，用于高比例换流器电力系统的建模与分析。
-设备模型和电力系统完全由符号方程构建。
-它支持数值仿真、小信号分析和交互作用分析。图形界面基于 VS Code 扩展，便于开发自己的设备模型和系统模型。
+**CodeSim 是一款开源、以代码为核心的电力系统仿真软件，面向高比例换流器电力系统，让工程师和 AI 在同一份可读的模型上协作。**
+
+AI时代，大模型已经能够阅读、编写和运行工程代码，但传统的大型电力系统仿真软件并不是为此设计的：它们大多闭源、笨重，主要依靠图形界面操作，方程封装在库模块内部。AI 很难看清这样的模型在算什么，也难以修改模型和检验结果。
+
+在 CodeSim 中，整个模型都是文本：设备是一个简短的 Python 类，直接写出符号方程；系统是一份 SPICE 网表。由这一份定义，CodeSim 即可推导出潮流、EMT 与 RMS 仿真、小信号分析和换流器交互作用分析。无论是你还是 AI，都可以查看每一个方程，像修改普通代码一样修改模型，用脚本运行，并直接得到数组形式的结果。VS Code 扩展则在同一份文件之上提供接线图、参数编辑和波形显示。
 
 <video src="docs/figures/codesim-intro.mp4" poster="docs/figures/codesim-intro-poster.png" controls muted playsinline width="100%"></video>
 
-<p align="center"><a href="https://noclassdeferror.github.io/codesimpy/readme-zh-cn/">▶ 在网站上观看 2 分钟介绍</a></p>
+<p align="center"><a href="https://noclassdeferror.github.io/codesimpy/zh/">▶ 在网站上观看 2 分钟介绍</a></p>
 
-![左：9219 条母线网络的拓扑总览；右：单条母线周边的单线图与元件检查器](docs/figures/screenshot-network.png)
-
-![信号视图：CIGRE 网络的 EMT 结果，包括电压、功率和角度](docs/figures/screenshot-signals.png)
+![设备是简短的 Python 类，系统是 SPICE 网表，旁边是 VS Code 中的单线图](docs/figures/screenshot.png)
 
 ## 特性
 
@@ -106,7 +106,7 @@ CodeSim 有两种使用方式：
    python first_run.py
    ```
 
-3. **运行自己的网表**：加载 `.cir` 文件和运行 RMS 仿真的方法见[在 Python 中运行](docs/zh/guide.md#zh-guide-run-python)。
+3. **运行自己的网表**：加载 `.cir` 文件和运行 RMS 仿真的方法见[在 Python 中运行](docs/zh/guide-run.md#guide-run-python)。
 
 更新时，先卸载再重新安装：
 
@@ -116,16 +116,6 @@ python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
 ```
 
 ## 内置系统
-
-系统名类似序列号，格式为 `Network__Unit__Unit`。一个单元（Unit）是一台换流器及其滤波器，命名为 `Role_Control_Limiter_Filter`：
-
-| 字段 | 代码 |
-| --- | --- |
-| Role（角色） | `GFM` 构网型，`GFL` 跟网型 |
-| Control（控制） | `A` 虚拟导纳 + 电流 PI；`D` 直接式（内电势直接位于滤波器之后，无内环）；`C` 由电流参考值控制的 GFL |
-| Limiter（限幅） | `C` 对电流参考值做圆形限幅；`L` 线性自适应虚拟阻抗；`F` GFL 的 FRT/LVRT 电流优先级 |
-| Filter（滤波器） | `LC` 带滤波（端口）电容；`L` 不带 |
-| Network（网络） | `SMIB` 单机无穷大系统；`CIGRE4` CIGRE 四节点简化系统（母线 7、8、9）；`CIGRE14` 完整的 CIGRE 中压馈线；`CIGRE14DER` 含分布式电源的 CIGRE 中压网络；`IEEE1547`、`RFG` 合规性测试台。`_NL` 表示网表（`.cir`）系统 |
 
 | 系统 | 说明 |
 | --- | --- |
@@ -139,8 +129,6 @@ python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
 | `case_ACTIVSg25k` | 25000 条母线合成电网中的 277 母线 69 kV 子系统（MATPOWER 数据）；尚未仿真 |
 
 所有内置系统都是 `systems/` 中的 SPICE 网表（每个 `.cir` 文件对应一个同名的 `NetlistSystem` 类），其标题和注释给出了说明。
-
-前端的系统列表由后端服务根据这些类和用户工作区生成，并未写死在扩展中。
 
 ## 项目结构
 
@@ -173,7 +161,7 @@ codesimpy/
 
 ## 扩展 CodeSim
 
-参见[建模指南](docs/zh/guide.md)。它逐步讲解如何编写元件（`Device`）和系统（SPICE 网表 `.cir`，见[编写系统](docs/zh/guide.md#zh-guide-netlist)），以及如何运行。
+参见[建模指南](docs/zh/guide.md)。它逐步讲解如何[编写元件](docs/zh/guide-component.md)，如何用 [SPICE 网表](docs/zh/guide-netlist.md)或 [Python 类](docs/zh/guide-python.md)编写系统，以及如何[运行](docs/zh/guide-run.md)。
 
 ## 当前限制与路线图
 

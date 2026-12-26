@@ -32,3 +32,4 @@ build/
 *.nbi
 # Jupyter Book build output
 docs/_build/
+docs/zh/_build/

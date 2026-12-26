@@ -4,10 +4,10 @@ title: 与 Simscape Electrical 的对比验证
 
 CodeSim 的结果与一个独立的 EMT 工具进行了对比：**Simscape Electrical, Specialized Power Systems（SPS），MATLAB R2024b**。每个算例都由 CodeSim 系统构建等效的 SPS 模型，并对二者施加相同的扰动进行仿真。
 
-(zh-val-smib-gfm-a-c-l)=
+(val-smib-gfm-a-c-l)=
 ## SMIB · GFM_A_C_L
 
-算例为 `tests/simulink/SMIB_NL__GFM_A_C_L.cir`，与对应的 SPS 模型放在一起（即[指南](#zh-guide-netlist)中的示例）：不带 PCC 电容的 `GFM_A_C_L` 换流器经电网支路 $R_g + jX_g$ 接入无穷大母线，SCR = 2， $R/X = 0.1$ 。0.2 s 至 1.0 s 期间电网电压跌落到 0.5 pu（斜坡 1 ms）。
+算例为 `tests/simulink/SMIB_NL__GFM_A_C_L.cir`，与对应的 SPS 模型放在一起（即[指南](#guide-netlist)中的示例）：不带 PCC 电容的 `GFM_A_C_L` 换流器经电网支路 $R_g + jX_g$ 接入无穷大母线，SCR = 2， $R/X = 0.1$ 。0.2 s 至 1.0 s 期间电网电压跌落到 0.5 pu（斜坡 1 ms）。
 
 ### SPS 模型
 
@@ -24,7 +24,7 @@ CodeSim 的结果与一个独立的 EMT 工具进行了对比：**Simscape Elect
 
 :::{figure} ../figures/smib-gfm-a-c-l-sps-comparison.png
 :alt: CodeSim（蓝色实线）与 Simscape SPS（橙色虚线）的 |v_PCC|、P、Q 和 δ，0 至 1.5 s 及故障起始时刻的放大图；曲线重合。
-:label: zh-fig-smib-gfm-sps
+:label: fig-smib-gfm-sps
 
 电压跌落过程中的 CodeSim（实线）与 Simscape SPS（虚线）。换流器在跌落期间和故障清除后两次失步（ $\delta$ 在 ±π 处回绕），随后重新同步；两个工具的轨迹一致。右图：故障后的前 60 ms。
 :::

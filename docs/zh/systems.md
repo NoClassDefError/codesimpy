@@ -4,12 +4,12 @@ title: 系统参考
 
 本页说明 CodeSim 如何将设备组成网络，并介绍所有内置系统，即 `codesimpy/systems` 中的网表（`.cir`）：拓扑、网络数据、设备及其设置、参考值、扰动和故障清除逻辑。设备方程见[元件参考](./components.md)。
 
-(zh-sys-network)=
+(sys-network)=
 ## 1. 网络模型
 
-每个内置系统都是一个网表，由 `NetlistSystem` 转换为设备列表和供 `RLGrid` 使用的 RL 网络（网表语法见[指南](./guide.md)）。单位、坐标系和端口约定与[元件参考](#zh-cmp-conventions)一致：系统基值下的标幺值、归一化时间 $\tau=\omega_b t$ 、静止 $\alpha\beta$ 坐标系、发电机惯例。
+每个内置系统都是一个网表，由 `NetlistSystem` 转换为设备列表和供 `RLGrid` 使用的 RL 网络（语法见[网表参考](./guide-netlist-reference.md)）。单位、坐标系和端口约定与[元件参考](#cmp-conventions)一致：系统基值下的标幺值、归一化时间 $\tau=\omega_b t$ 、静止 $\alpha\beta$ 坐标系、发电机惯例。
 
-(zh-sys-rlgrid)=
+(sys-rlgrid)=
 ### 1.1 支路方程与母线方程
 
 网络有 $n$ 条母线和 $b$ 条串联 RL 支路。关联矩阵 $\bm A\in\mathbb R^{n\times b}$ 中，支路 $k$ 流出的母线处 $A_{mk}=+1$ ，流入的母线处为 $-1$ 。每条母线 $m$ 恰有一个电压端口 $V_m$ 和一个电流端口 $I_m$ 。支路电流是前 $2b$ 个状态（`iga1, igb1, …`），之后逐条母线排列 $V_m$ 和 $I_m$ 的状态。
@@ -27,15 +27,15 @@ $$
 
 网络的输出向量为 $[\bm i_b;\bm v;\bm i^{I}]$ ，`calculateNetworkSignals` 由此计算母线注入电流 $\bar{\bm A}\bm i_b$ 、母线功率 $\underline v_m(\sum_k A_{mk}\underline i_k)^{*}$ 和设备功率。
 
-(zh-sys-kron)=
+(sys-kron)=
 ### 1.2 无源母线
 
 电压设备和电流设备均为 `None` 的母线在建模前通过 Kron 化简消去：度为 2 的母线将其两条支路串联合并（ $R=R_1+R_2$ ， $L=L_1+L_2$ ）；度 $d\gt 2$ 的母线用其相邻母线之间的网形连接代替（星网变换）， $Z_{ij}=Z_iZ_j\sum_k Z_k^{-1}$ ，再分解为 $R=\operatorname{Re}Z_{ij}$ ， $L=\operatorname{Im}Z_{ij}$ 。
 
-(zh-sys-pf)=
+(sys-pf)=
 ### 1.3 潮流与初始化
 
-未知量是所有母线电压 $V_m\angle\theta_m$ 以及每个设备的 $P_d, Q_d$ 。方程包括各母线的功率平衡和每个设备的两个方程（[元件参考](#zh-cmp-init)）：
+未知量是所有母线电压 $V_m\angle\theta_m$ 以及每个设备的 $P_d, Q_d$ 。方程包括各母线的功率平衡和每个设备的两个方程（[元件参考](#cmp-init)）：
 
 $$
 \bm Y=\bm A\,\operatorname{diag}\!\left(\frac{1}{R_k+jL_k}\right)\bm A^{\top},\qquad
@@ -45,7 +45,7 @@ $$
 
 从平启动开始，用 `scipy.optimize.root`（hybrid 方法）求解。随后支路电流为 $(\underline V_{from}-\underline V_{to})/(R_k+jL_k)$ ，各设备构造自身的初值，再对 $\bm f_{\text{init}}(\bm x)=\bm 0$ （除坐标系角度外的全部状态方程）做最小二乘求解以修正稳态。任一残差超过 `residualTolerance` 时系统报错。
 
-(zh-sys-faults)=
+(sys-faults)=
 ### 1.4 扰动与清除
 
 所有系统的扰动都通过无穷大母线的幅值参考 $A_{ref}(t)$ 施加，有两种方案。
@@ -73,7 +73,7 @@ $$
   - 方向
   - 允许起始时刻
   - 检测后的电压
-* - SMIB GFM（[指南步骤 8](./guide.md#zh-guide-n-event)）
+* - SMIB GFM（[指南步骤 8](#guide-n-event)）
   - $\sin\!\big((\delta-\theta_{clr})/2\big)$ ， $\theta_{clr}$ = `clearAngle`
   - `CROSS=1`
   - $t_{fs}$ + `minimumFault`
@@ -87,7 +87,7 @@ $$
 
 采用事件时， $t_{fs}$ 之后的折点用 $t_{clr}$ 代替 $t_{rs}$ ；尚未到达的折点被忽略，因此故障一直保持到事件发生。对于 CIGRE14， $t_{fs}\le t\lt t_{clr}$ 时 $A_{ref}=V_f$ ，其余时间为 1；默认值为 $t_{fs}=0.2$ s， $V_f=0$ ，角度窗口 $(-\pi/3,0)$ ，自 0.25 s 起允许清除。
 
-(zh-sys-list)=
+(sys-list)=
 ### 1.5 系统列表
 
 :::{list-table}
@@ -97,15 +97,15 @@ $$
   - 母线数（化简后）
   - 状态数
   - 机组
-* - [`SMIB_NL__SG`](#zh-sys-smib-sg)
+* - [`SMIB_NL__SG`](#sys-smib-sg)
   - 2
   - 15
   - 同步发电机 + 电容
-* - [`CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L`](#zh-sys-cigre14)
+* - [`CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L`](#sys-cigre14)
   - 13
   - 92
   - GFM 在母线 9，GFL 在母线 7
-* - [`CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L`](#zh-sys-c4-acl-lc)
+* - [`CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L`](#sys-c4-acl-lc)
   - 4
   - 30
   - GFM 在母线 9，GFL 在母线 7
@@ -131,12 +131,12 @@ $$
 卡，见 `COMPLIANCE_PLAN.md`）的示例。每个系统在 PCC 处接一台换流器，经由 `SCR`、`rho` 确定的电网支路
 连接到作为测试电源（`source=Xgrid`）的无穷大母线 `Xgrid`；`Pset`（GFL 还有 `Qset`）
 给定换流器的参考值。换流器为内置的
-[GFM\_A\_C\_LC](#zh-cmp-GFM_A_C_LC)、[GFM\_D\_L\_L](#zh-cmp-GFM_D_L_L) 和 [GFL\_C\_F\_L](#zh-cmp-GFL_C_F_L)，采用
+[GFM\_A\_C\_LC](#cmp-GFM_A_C_LC)、[GFM\_D\_L\_L](#cmp-GFM_D_L_L) 和 [GFL\_C\_F\_L](#cmp-GFL_C_F_L)，采用
 各自基值下的默认参数（反复限流论文的表 II；GFM 为 5 MVA，GFL 为 1.5 MVA）。
 
 所有内置系统都使用 `radau` 求解器（符号雅可比矩阵），`reltol=1e-4 abstol=1e-6`，最大步长 10 ms（`.tran tstep tstop 0 10m`）：换流器模型是刚性的，精度由误差容限而非步长上限决定。
 
-(zh-sys-smib)=
+(sys-smib)=
 ## 2. SMIB：单机无穷大系统
 
 SMIB 系统包含一条无穷大母线，其电网阻抗由短路比和 R/X 比 $\rho$ 确定（机组基值 $S_b = 8100$ VA， $V_b = 1$ ）：
@@ -148,14 +148,14 @@ L_g &= \frac{1}{\mathrm{SCR}\sqrt{1+\rho^2}},\qquad R_g=\rho\,L_g\\
 \end{aligned}
 $$
 
-在 `SMIB_NL__SG` 中，电网阻抗是一条网络支路，发电机的端口电容是 PCC 的电压端口。`IEEE1547_NL__*` 合规性示例（[1.5](#zh-sys-list)）在测试电源之前使用相同的电网支路。
+在 `SMIB_NL__SG` 中，电网阻抗是一条网络支路，发电机的端口电容是 PCC 的电压端口。`IEEE1547_NL__*` 合规性示例（[1.5](#sys-list)）在测试电源之前使用相同的电网支路。
 
-(zh-sys-smib-sg)=
+(sys-smib-sg)=
 ### 2.1 SMIB\_NL\_\_SG
 
 `systems/SMIB_NL__SG.cir`
 
-带端口电容（默认 $C=0.068$ ）的[同步发电机](#zh-cmp-SG)接无穷大母线。
+带端口电容（默认 $C=0.068$ ）的[同步发电机](#cmp-SG)接无穷大母线。
 
 ```{code} text
 [Capacitor + SG]  bus 1 "SG PCC" ──── Rg + jLg ──── bus 2 "Infinite bus"  [Infbus + ZeroCurrent]
@@ -183,9 +183,9 @@ $$
 
 运行设置：0.4 s，输出步长 2 ms，`residualtol=1e-7`。SG 模型默认按 60 Hz 额定；`Xsg` 卡将转子电阻 `Rfd`、`R1d`、`R1q` 设为在 50 Hz 下保持相同开路时间常数的值。
 
-**初始化**：采用标准的潮流与初始化（[1.3](#zh-sys-pf)）以及[元件参考](#zh-cmp-SG)中的 SG 潮流方程。发电机从同步转速开始运行。
+**初始化**：采用标准的潮流与初始化（[1.3](#sys-pf)）以及[元件参考](#cmp-SG)中的 SG 潮流方程。发电机从同步转速开始运行。
 
-(zh-sys-cigre14)=
+(sys-cigre14)=
 ## 3. CIGRE14：完整的 CIGRE 中压馈线
 
 `systems/CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L.cir`
@@ -200,7 +200,7 @@ source ─ 1 ─ 2 ─ 3 ─ 4 ─ 5 ─ 6
 
 #### 网络
 
-线路为串联 RL 支路；每条线路的充电电容平分到两端，在每条母线上集中为一个 [Capacitor](#zh-cmp-Capacitor) 电压端口（配一个 ZeroCurrent 电流端口）。负荷为从所在母线到 `ground` 节点的串联 RL 支路，该节点由第二个 $A_{ref}=0$ 的 Infbus 保持为零电位。电源母线上的 Infbus 用于施加故障。母线 9 以 GFM 为电压端口，母线 9 的线路电容作为 GFM 的电容（换算到 GFM 基值， $C=C_9\cdot S_b/S_{b,GFM}$ ）；母线 7 以 GFL 为电流端口，并带有自身的线路电容。
+线路为串联 RL 支路；每条线路的充电电容平分到两端，在每条母线上集中为一个 [Capacitor](#cmp-Capacitor) 电压端口（配一个 ZeroCurrent 电流端口）。负荷为从所在母线到 `ground` 节点的串联 RL 支路，该节点由第二个 $A_{ref}=0$ 的 Infbus 保持为零电位。电源母线上的 Infbus 用于施加故障。母线 9 以 GFM 为电压端口，母线 9 的线路电容作为 GFM 的电容（换算到 GFM 基值， $C=C_9\cdot S_b/S_{b,GFM}$ ）；母线 7 以 GFL 为电流端口，并带有自身的线路电容。
 
 :::{list-table}
 :header-rows: 1
@@ -306,8 +306,8 @@ source ─ 1 ─ 2 ─ 3 ─ 4 ─ 5 ─ 6
 
 #### 机组
 
-- **母线 9 的 GFM**：[GFM\_A\_C\_LC](#zh-cmp-GFM_A_C_LC)， $L_v=0.3$ ， $R_v=0.1$ ， $L_f=0.07$ ， $I_{max}=1.5$ ， $K_p=0.05$ ， $K_{p,cc}=20$ ， $K_{i,cc}=5$ ；参考值 `VSGPref` 为 1，`VSGVref` 为 1.1，`VSGwref` 为 1。
-- **母线 7 的 GFL**：[GFL\_C\_F\_L](#zh-cmp-GFL_C_F_L)，卡中给定 `L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02`；参数 `GFLPref` 为 1，`GFLQref` 为 0。参考值为 $I_{d,ref}=$ `GFLPref`， $I_{q,ref}=-$ `GFLQref`（即 $Q=V\cdot$ `GFLQref`）；其他设备参数（`Vth`、`K1`、`Imax`）可加到该卡上。
+- **母线 9 的 GFM**：[GFM\_A\_C\_LC](#cmp-GFM_A_C_LC)， $L_v=0.3$ ， $R_v=0.1$ ， $L_f=0.07$ ， $I_{max}=1.5$ ， $K_p=0.05$ ， $K_{p,cc}=20$ ， $K_{i,cc}=5$ ；参考值 `VSGPref` 为 1，`VSGVref` 为 1.1，`VSGwref` 为 1。
+- **母线 7 的 GFL**：[GFL\_C\_F\_L](#cmp-GFL_C_F_L)，卡中给定 `L=0.07 Kpcc=0.3 Kicc=1 KpPll=0.2 KiPll=0.02`；参数 `GFLPref` 为 1，`GFLQref` 为 0。参考值为 $I_{d,ref}=$ `GFLPref`， $I_{q,ref}=-$ `GFLQref`（即 $Q=V\cdot$ `GFLQref`）；其他设备参数（`Vth`、`K1`、`Imax`）可加到该卡上。
 
 #### 扰动
 
@@ -336,10 +336,10 @@ source ─ 1 ─ 2 ─ 3 ─ 4 ─ 5 ─ 6
 
 文件中包含两种方案：如需按时间清除，请启用被注释的 `.param` 和 `Aref` 行，并删除 `.meas` 卡。
 
-(zh-sys-cigre4)=
+(sys-cigre4)=
 ## 4. CIGRE4：四节点简化系统
 
-(zh-sys-c4-reduction)=
+(sys-c4-reduction)=
 ### 4.1 简化后的线路走廊
 
 四节点网表保留 CIGRE 馈线的母线 7、8 和 9，并将母线 8 上游的全部网络替换为无穷大母线加一条等值支路，即电源–1–2–3–8 的串联之和。所有负荷和其他分支均省略。
@@ -382,11 +382,11 @@ $$
           \texttt{gridRX}=\rho>0:\;L=\frac{|Z_{up}|}{\sqrt{1+\rho^2}},\;R=\rho L\;\text{（}|Z_{up}|\text{ 不变）}.
 $$
 
-`gridRX=0`（默认）保持 CIGRE 的 R/X。基值、机组设置和参考值与 [CIGRE14](#zh-sys-cigre14) 相同；故障在固定时刻清除（0.10→0.101 降至 0.1，0.25→0.2501 恢复）。
+`gridRX=0`（默认）保持 CIGRE 的 R/X。基值、机组设置和参考值与 [CIGRE14](#sys-cigre14) 相同；故障在固定时刻清除（0.10→0.101 降至 0.1，0.25→0.2501 恢复）。
 
-(zh-sys-c4-acl-lc)=
+(sys-c4-acl-lc)=
 ### 4.2 CIGRE4\_NL\_\_GFM\_A\_C\_LC\_\_GFL\_C\_F\_L
 
 `systems/CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L.cir`
 
-4.1 的四条母线加上 CIGRE14 的机组：[GFM\_A\_C\_LC](#zh-cmp-GFM_A_C_LC) 作为母线 9 的电压端口（其电容即母线 9 的线路电容，没有额外的滤波电容），[GFL\_C\_F\_L](#zh-cmp-GFL_C_F_L) 接在母线 7，与母线 7 的线路电容并联；母线 8 有自身的线路电容。这是 p261030 的 A 级基准系统。参数 `gridImpedanceScale`（默认 1）和 `gridRX`（默认 0）按 4.1 所述改变上游等值。
+4.1 的四条母线加上 CIGRE14 的机组：[GFM\_A\_C\_LC](#cmp-GFM_A_C_LC) 作为母线 9 的电压端口（其电容即母线 9 的线路电容，没有额外的滤波电容），[GFL\_C\_F\_L](#cmp-GFL_C_F_L) 接在母线 7，与母线 7 的线路电容并联；母线 8 有自身的线路电容。这是 p261030 的 A 级基准系统。参数 `gridImpedanceScale`（默认 1）和 `gridRX`（默认 0）按 4.1 所述改变上游等值。

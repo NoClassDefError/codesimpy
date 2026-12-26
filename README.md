@@ -1,4 +1,4 @@
-# CodeSim - Building power system symbolically!
+# CodeSim: open, code-first power system simulation for engineers and AI
 
 English | [简体中文](README.zh-CN.md)
 
@@ -6,21 +6,19 @@ English | [简体中文](README.zh-CN.md)
   <img src="Icon.png" alt="CodeSim icon" width="160">
 </p>
 
-CodeSim is a Python-first toolkit for modelling and analysing converter-dominated power systems. 
-It allows you to build device models and power systems completely based on symbolic equations.
-This toolkit enables numerical simulation, small-signal and interaction analysis. The UI is based on VS Code extension, which facilitates developing your own device and system models.
+**CodeSim is an open-source, code-first simulator for converter-dominated power systems, in which engineers and AI agents work on the same readable model.**
+
+Large language models can now read, write and run engineering code, but the established large power-system simulators were not designed for them. They are typically closed source and heavy, are operated mainly through a graphical interface, and hide the equations inside library blocks. An AI agent can hardly see what such a model does, change it, or check the result.
+
+In CodeSim, the whole model is text. A device is a short Python class that states its equations symbolically, and a system is a SPICE netlist. From this single definition CodeSim derives the power flow, EMT and RMS simulation, small-signal analysis and converter-interaction analysis. You or an AI agent can inspect every equation, edit the model like any other code, run it from a script and get the results as plain arrays. A VS Code extension adds diagrams, parameter editing and plots on top of the same files.
 
 <video src="docs/figures/codesim-intro.mp4" poster="docs/figures/codesim-intro-poster.png" controls muted playsinline width="100%"></video>
 
 <p align="center"><a href="https://noclassdeferror.github.io/codesimpy/">▶ Watch the 2-minute intro on the website</a></p>
 
-![Left: topology overview of a 9,219-bus network. Right: one-line diagram around one bus, with the component inspector](docs/figures/screenshot-network.png)
-
-![Signals view with EMT results of a CIGRE network: voltage, power and angle](docs/figures/screenshot-signals.png)
+![A device as a short Python class and a system as a SPICE netlist, next to the one-line diagram in VS Code](docs/figures/screenshot.png)
 
 ## Features
-
-Tired of dragging messy control blocks and circuit elements in Simulink / PSCAD?  Here are the reasons for choosing CodeSim!
 
 - Symbolic EMT level device and network equations with inspectable state-space ODEs.
 - Device models are short Python classes and systems are SPICE netlists (`.cir`), which is transparent and AI-friendly.
@@ -31,7 +29,7 @@ Tired of dragging messy control blocks and circuit elements in Simulink / PSCAD?
 - Converter-interaction analysis for identifying the critical feedback loop.
 - Compliance tests of a device against IEEE 1547.1, IEEE 2800.2 and the EU grid code RfG, set up in the netlist.
 - EMT results [checked against Simscape Electrical](docs/validation.md).
-- Well-designed UI for tuning parameters, developing new models, thanks to VS Code platform.
+- Well-designed UI for tuning parameters, developing new models, thanks to VS Code platform; or work purely in code through the Python API.
 - Open source, light-weight and fast startup.
 
 ## Getting started
@@ -108,7 +106,7 @@ Settings and all commands are described in the [extension README](https://github
    python first_run.py
    ```
 
-3. **Run your own netlist.** See [Run it from Python](docs/guide.md#guide-run-python) for loading a `.cir` file and for the RMS simulation.
+3. **Run your own netlist.** See [Run it from Python](docs/guide-run.md#guide-run-python) for loading a `.cir` file and for the RMS simulation.
 
 To update, uninstall the package and install it again:
 
@@ -118,17 +116,6 @@ python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
 ```
 
 ## Included systems
-
-Systems are named like a serial number, `Network__Unit__Unit`. A unit is a converter with its filter, named
-`Role_Control_Limiter_Filter`:
-
-| Segment | Codes |
-| --- | --- |
-| Role | `GFM` grid-forming, `GFL` grid-following |
-| Control | `A` virtual admittance + current PI; `D` direct (EMF behind the filter, no inner loops); `C` GFL with current references |
-| Limiter | `C` circular limit on the current reference; `L` linear adaptive virtual impedance; `F` GFL FRT/LVRT current priority |
-| Filter | `LC` with filter (terminal) capacitor; `L` without |
-| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `CIGRE14DER` CIGRE MV network with DER units; `IEEE1547`, `RFG` compliance-test benches. `_NL` marks a netlist (`.cir`) system |
 
 | System | Description |
 | --- | --- |
@@ -142,8 +129,6 @@ Systems are named like a serial number, `Network__Unit__Unit`. A unit is a conve
 | `case_ACTIVSg25k` | 277-bus 69 kV subsystem of the synthetic 25,000-bus grid (MATPOWER data); not simulated yet |
 
 Every built-in system is a SPICE netlist in `systems/` (one `NetlistSystem` class per `.cir` file, named after the file); its title and comments describe it.
-
-The backend service builds the frontend list from these classes and the user's workspace; it is not hard-coded in the extension.
 
 ## Project structure
 
@@ -176,7 +161,7 @@ codesimpy/
 
 ## Extending CodeSim
 
-See the [model-building guide](docs/guide.md). It walks through writing a component (`Device`) and a system, a SPICE netlist (`.cir`; see [Write a system](docs/guide.md#guide-netlist)), step by step, and how to run it.
+See the [model-building guide](docs/guide.md). It explains step by step how to [write a component](docs/guide-component.md), how to write a system as a [SPICE netlist](docs/guide-netlist.md) or as a [Python class](docs/guide-python.md), and how to [run it](docs/guide-run.md).
 
 ## Current limitations and Roadmap
 

@@ -1,0 +1,36 @@
+# Chinese documentation site, served from /zh/ (see docs/myst.yml).
+# Build:   cd docs/zh && jupyter book build --html     -> docs/zh/_build/html
+version: 1
+project:
+  title: CodeSim 文档
+  description: 在 CodeSim 中构建设备模型和系统，以及现有模型的参考。
+  plugins:
+    - ../language-switch.mjs
+  toc:
+    - file: ../../README.zh-CN.md
+    - title: 指南
+      children:
+        - file: guide.md
+        - file: guide-component.md
+        - file: guide-netlist.md
+        - file: guide-netlist-reference.md
+        - file: guide-python.md
+        - file: guide-run.md
+    - title: 元件库
+      children:
+        - file: components.md
+        - file: components-sources.md
+        - file: components-machines.md
+        - file: components-gfm.md
+        - file: components-gfl.md
+    - title: 系统与验证
+      children:
+        - file: systems.md
+        - file: validation.md
+site:
+  template: book-theme
+  options:
+    folders: true
+    logo: ../figures/logo.png
+    logo_text: CodeSim
+    favicon: ../figures/logo.png

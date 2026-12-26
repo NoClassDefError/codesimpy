@@ -1,4 +1,4 @@
-# Build the Jupyter Book in docs/ and publish it on GitHub Pages.
+# Build the Jupyter Books in docs/ (English) and docs/zh/ (Chinese, served from /zh/) and publish it on GitHub Pages.
 # Requires: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 name: docs
 
@@ -40,7 +40,12 @@ jobs:
         env:
           # The site is served from https://<user>.github.io/<repository>/
           BASE_URL: /${{ github.event.repository.name }}
-        run: jupyter book build --html
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          jupyter book build --html
+          cd zh
+          BASE_URL="$BASE_URL/zh" jupyter book build --html
+          cp -r _build/html ../_build/html/zh
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html

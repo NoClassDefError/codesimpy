@@ -1,24 +1,35 @@
-# Jupyter Book 2 (MyST) project for the CodeSim documentation.
+# Jupyter Book 2 (MyST) project for the CodeSim documentation, in English.
 # Build:   cd docs && jupyter book build --html     -> docs/_build/html
 # Preview: cd docs && jupyter book start
+# The Chinese site is a project of its own, docs/zh/myst.yml, with the same file names.
+# Keep both tables of contents in step; language-switch.mjs links the pages to each other.
 version: 1
 project:
   title: CodeSim documentation
   description: Building device models and systems in CodeSim, and the reference of the existing ones.
+  plugins:
+    - language-switch.mjs
   toc:
     - file: ../README.md
-    - file: guide.md
-    - file: components.md
-    - file: systems.md
-    - file: validation.md
-    # Chinese version: same pages; labels carry the prefix zh-.
-    - title: 中文文档
+    - title: Guide
       children:
-        - file: ../README.zh-CN.md
-        - file: zh/guide.md
-        - file: zh/components.md
-        - file: zh/systems.md
-        - file: zh/validation.md
+        - file: guide.md
+        - file: guide-component.md
+        - file: guide-netlist.md
+        - file: guide-netlist-reference.md
+        - file: guide-python.md
+        - file: guide-run.md
+    - title: Component library
+      children:
+        - file: components.md
+        - file: components-sources.md
+        - file: components-machines.md
+        - file: components-gfm.md
+        - file: components-gfl.md
+    - title: Systems and validation
+      children:
+        - file: systems.md
+        - file: validation.md
 site:
   template: book-theme
   options:
@@ -26,4 +37,3 @@ site:
     logo: figures/logo.png
     logo_text: CodeSim
     favicon: figures/logo.png
-
