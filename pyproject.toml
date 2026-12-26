@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codesimpy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Symbolic modelling, simulation and small-signal analysis of converter-dominated power systems."
 readme = "README.md"
 license = "Apache-2.0"

@@ -14,10 +14,10 @@ Eighth-order machine: stator and rotor flux linkages in the rotor $dq$ frame (on
 
 :::{figure} ./figures/sg-circuit.svg
 :label: fig-sg-circuit
-:alt: d- and q-axis equivalent circuits of the synchronous generator
+:alt: d- and q-axis circuits of the synchronous generator with coupled windings
 :width: 85%
 
-Equivalent circuits of the SG in the rotor frame: (a) $d$ axis, (b) $q$ axis (per unit, normalized time).
+Circuits of the SG in the rotor frame: (a) $d$ axis, (b) $q$ axis. The windings are magnetically coupled: the label next to a winding is its self-reactance, the label on an arrow the mutual reactance (the entries of $\bm X_d$ and $\bm X_q$). Dots mark the winding polarity. Per unit, normalized time.
 :::
 
 :::{figure} ./figures/sg-control.svg

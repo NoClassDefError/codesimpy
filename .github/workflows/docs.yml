@@ -47,8 +47,10 @@ jobs:
           cp -r _build/html ../_build/html/zh
           cd ..
           for entry in _build/html/_assets/entry.client-*.js _build/html/zh/_assets/entry.client-*.js; do
-            cat language-switch.js >> "$entry"
+            cat language-switch.js video-player.js >> "$entry"
           done
+          cp figures/codesim-intro-poster.png _build/html/video-poster.png
+          cp figures/codesim-intro-poster.png _build/html/zh/video-poster.png
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html

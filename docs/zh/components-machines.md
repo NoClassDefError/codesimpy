@@ -14,10 +14,10 @@ label: cmp-machines
 
 :::{figure} ../figures/sg-circuit.svg
 :label: fig-sg-circuit
-:alt: 同步发电机 d、q 轴等效电路
+:alt: 同步发电机 d、q 轴耦合绕组电路
 :width: 85%
 
-SG 在转子坐标系下的等效电路：(a) $d$ 轴，(b) $q$ 轴（标幺值，归一化时间）。
+SG 在转子坐标系下的电路：(a) $d$ 轴，(b) $q$ 轴。各绕组通过磁场耦合：绕组旁标注自电抗，箭头上标注互电抗（即 $\bm X_d$ 、 $\bm X_q$ 的元素），圆点表示绕组同名端。标幺值，归一化时间。
 :::
 
 :::{figure} ../figures/sg-control.svg
