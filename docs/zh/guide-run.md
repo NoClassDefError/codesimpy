@@ -12,6 +12,10 @@ CodeSim 的安装方法（使用或不使用 VS Code 扩展）见[快速开始](
 2. 按标题选择系统，修改 `.param` 值，运行 {kbd}`EMT`、{kbd}`RMS`、{kbd}`Small signal` 或 {kbd}`Interaction`；{kbd}`Stop` 会终止正在运行的仿真，并保留已计算的采样点。网表错误会给出文件名和行号。
 3. 在 Small signal → *Symbolic model* 中逐个设备检查方程。
 
+<video src="../figures/tutorial-run.mp4" poster="../figures/tutorial-run-poster.png" controls playsinline width="100%"></video>
+
+视频：运行算例并查看结果（1 分 9 秒）。英文讲解，中文字幕。
+
 (guide-run-python)=
 ## 在 Python 中运行
 

@@ -4,6 +4,10 @@ title: Model-building guide
 
 How a device model (`Device`) and a study (a SPICE netlist, `.cir`) are written, step by step, using the existing grid-forming converter `GFM_A_C_L` on an infinite bus.
 
+<video src="figures/tutorial-concepts.mp4" poster="figures/tutorial-concepts-poster.png" controls playsinline width="100%"></video>
+
+Video: overview and basic concepts (2 min 50 s). English narration with Chinese subtitles.
+
 ## Pages of this guide
 
 - [Write a component](./guide-component.md): the equations of a device as a Python class.

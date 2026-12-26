@@ -5,6 +5,10 @@ label: guide-component
 
 示例为 `GFM_A_C_L`（`codesimpy/components/gfm_a_c_l.py`）：虚拟导纳型构网换流器，带电流 PI 环、圆形限流和滤波电感，接在电网支路 $R_g+jL_g$ 之后。完整文件见本节末尾。
 
+<video src="../figures/tutorial-component.mp4" poster="../figures/tutorial-component-poster.png" controls playsinline width="100%"></video>
+
+视频：设计换流器、编写设备类并完成初始化（3 分 55 秒）。英文讲解，中文字幕。
+
 (guide-c-plan)=
 ## 步骤 1：规划模型
 

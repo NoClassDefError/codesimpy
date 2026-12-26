@@ -12,6 +12,10 @@ To install CodeSim, with or without the VS Code extension, see [Getting started]
 2. Select the system by its title, edit the `.param` values, and run {kbd}`EMT`, {kbd}`RMS`, {kbd}`Small signal` or {kbd}`Interaction`; {kbd}`Stop` ends a running simulation and keeps the samples computed so far. Netlist errors are reported with their file and line.
 3. Check the equations in Small signal → *Symbolic model*, one device at a time.
 
+<video src="figures/tutorial-run.mp4" poster="figures/tutorial-run-poster.png" controls playsinline width="100%"></video>
+
+Video: run the study and read the result (1 min 9 s). English narration with Chinese subtitles.
+
 (guide-run-python)=
 ## From Python
 

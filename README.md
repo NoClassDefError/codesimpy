@@ -18,6 +18,14 @@ In CodeSim, the whole model is text. A device is a short Python class that state
 
 ![A device as a short Python class and a system as a SPICE netlist, next to the one-line diagram in VS Code](docs/figures/screenshot.png)
 
+## Video tutorial
+
+Build a device model and a system step by step, run the simulation and check the device against a grid code (13 minutes, English narration with Chinese subtitles). The [model-building guide](docs/guide.md) has the same video in parts, next to the text of each step.
+
+<video src="docs/figures/codesim-tutorial.mp4" poster="docs/figures/codesim-tutorial-poster.png" controls playsinline width="100%"></video>
+
+<p align="center"><a href="https://noclassdeferror.github.io/codesimpy/#video-tutorial">▶ Watch the tutorial on the website</a></p>
+
 ## Features
 
 - Symbolic EMT level device and network equations with inspectable state-space ODEs.

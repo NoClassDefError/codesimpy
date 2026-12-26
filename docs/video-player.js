@@ -12,7 +12,8 @@ const setUpVideos = () => {
     video.muted = false;
     video.controls = true;
     video.preload = 'metadata';
-    video.poster = `${site}video-poster.png`;
+    // figures/<name>.mp4 is served as <name>-<hash>.mp4 (<name> cut to 20 characters: keep it shorter); its poster is figures/<name>-poster.png, copied to the site root
+    video.poster = `${site}${video.src.split('/').pop().replace(/(-[0-9a-f]{32})?\.mp4.*$/, '')}-poster.png`;
     video.style.width = '100%';
     video.load(); // back to the start, showing the poster
   }

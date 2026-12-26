@@ -5,6 +5,10 @@ label: guide-compliance
 
 CodeSim 可以对设备模型进行并网标准规定的型式试验。在网表中用两种卡指定标准、被测设备和测试项目，CodeSim 即可生成测试算例、逐个仿真，并判定每个算例是否通过。
 
+<video src="../figures/tutorial-compliance.mp4" poster="../figures/tutorial-compliance-poster.png" controls playsinline width="100%"></video>
+
+视频：测试换流器，查明未通过的原因，修改后重新测试（1 分 8 秒）。英文讲解，中文字幕。
+
 :::{list-table}
 :header-rows: 1
 

@@ -35,6 +35,12 @@ jobs:
           node-version: "22"
       - name: Install Jupyter Book
         run: pip install "jupyter-book>=2,<3"
+      # The videos are not in the repository (pip install git+... downloads every file of it).
+      # A new or changed video: upload it to the release docs-media, then run this workflow again.
+      - name: Download the videos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download docs-media --repo NoClassDefError/codesimpy --pattern "*.mp4" --dir docs/figures
       - name: Build HTML
         working-directory: docs
         env:
@@ -49,8 +55,8 @@ jobs:
           for entry in _build/html/_assets/entry.client-*.js _build/html/zh/_assets/entry.client-*.js; do
             cat language-switch.js video-player.js >> "$entry"
           done
-          cp figures/codesim-intro-poster.png _build/html/video-poster.png
-          cp figures/codesim-intro-poster.png _build/html/zh/video-poster.png
+          cp figures/*-poster.png _build/html/
+          cp figures/*-poster.png _build/html/zh/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html

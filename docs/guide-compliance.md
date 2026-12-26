@@ -5,6 +5,10 @@ label: guide-compliance
 
 CodeSim can run the type tests of a grid code on a device model. Two kinds of cards in the netlist name the standard, the device and the tests; CodeSim then generates the test cases, simulates them and judges each one as passed or failed.
 
+<video src="figures/tutorial-compliance.mp4" poster="figures/tutorial-compliance-poster.png" controls playsinline width="100%"></video>
+
+Video: test the converter, find why it fails, and test it again (1 min 8 s). English narration with Chinese subtitles.
+
 :::{list-table}
 :header-rows: 1
 

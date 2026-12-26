@@ -33,3 +33,5 @@ build/
 # Jupyter Book build output
 docs/_build/
 docs/zh/_build/
+# Videos of the documentation: in the GitHub release docs-media (see .github/workflows/docs.yml)
+docs/figures/*.mp4

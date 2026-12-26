@@ -18,6 +18,14 @@ AI时代，大模型已经能够阅读、编写和运行工程代码，但传统
 
 ![设备是简短的 Python 类，系统是 SPICE 网表，旁边是 VS Code 中的单线图](docs/figures/screenshot.png)
 
+## 视频教程
+
+从编写设备模型和系统，到运行仿真，再到按并网标准测试设备，逐步讲解完整过程（13 分钟，英文讲解，中文字幕）。[建模指南](docs/zh/guide.md)的各页附有对应的分段视频。
+
+<video src="docs/figures/codesim-tutorial.mp4" poster="docs/figures/codesim-tutorial-poster.png" controls playsinline width="100%"></video>
+
+<p align="center"><a href="https://noclassdeferror.github.io/codesimpy/zh/">▶ 在网站上观看教程</a></p>
+
 ## 特性
 
 - 电磁暂态（EMT）级的设备与网络符号方程，状态空间 ODE 可直接查看。

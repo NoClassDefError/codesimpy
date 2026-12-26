@@ -13,6 +13,10 @@ label: guide-netlist
 换流器在 PCC 处注入电流，PCC 经电网支路 $R_g+jL_g$ 与无穷大母线相连。
 :::
 
+<video src="../figures/tutorial-netlist.mp4" poster="../figures/tutorial-netlist-poster.png" controls playsinline width="100%"></video>
+
+视频：编写网表，步骤 1 至 4（1 分 26 秒）。英文讲解，中文字幕。
+
 (guide-n-file)=
 ## 步骤 1：文件与标题
 
@@ -74,6 +78,10 @@ Lgrid pcc inf {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
 
 (guide-n-references)=
 ## 步骤 5：随时间变化的参考值
+
+<video src="../figures/tutorial-events.mp4" poster="../figures/tutorial-events-poster.png" controls playsinline width="100%"></video>
+
+视频：事件与仿真设置，步骤 5 至 7（50 秒）。英文讲解，中文字幕。
 
 任何参考值都可以是分段线性波形 `PWL(t1 v1 t2 v2 ...)`，时间单位为秒。无穷大母线的幅值 `Aref` 在 `faultStart_s` 与 `faultComplete_s` 之间线性降至 `faultVoltage`，在 `recoveryStart_s` 与 `recoveryComplete_s` 之间恢复。PWL 的时间会自动成为求解器断点。
 

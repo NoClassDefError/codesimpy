@@ -5,6 +5,10 @@ label: guide-component
 
 The example is `GFM_A_C_L` (`codesimpy/components/gfm_a_c_l.py`): a virtual-admittance grid-forming converter with a current PI loop, a circular current limit and a filter inductor, with the grid branch $R_g+jL_g$ embedded. The whole file is at the end of the section.
 
+<video src="figures/tutorial-component.mp4" poster="figures/tutorial-component-poster.png" controls playsinline width="100%"></video>
+
+Video: design the converter, write its class and initialize it (3 min 55 s). English narration with Chinese subtitles.
+
 (guide-c-plan)=
 ## Step 1 — Plan the model
 

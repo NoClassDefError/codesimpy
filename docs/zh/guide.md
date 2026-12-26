@@ -4,6 +4,10 @@ title: 建模指南
 
 本页以接在无穷大母线上的现有构网型换流器 `GFM_A_C_L` 为例，逐步说明如何编写设备模型（`Device`）和算例（SPICE 网表 `.cir`）。
 
+<video src="../figures/tutorial-concepts.mp4" poster="../figures/tutorial-concepts-poster.png" controls playsinline width="100%"></video>
+
+视频：概览与基本概念（2 分 50 秒）。英文讲解，中文字幕。
+
 ## 本指南的页面
 
 - [编写元件](./guide-component.md)：用 Python 类写出设备方程。
