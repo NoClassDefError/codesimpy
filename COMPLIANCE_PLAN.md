@@ -64,7 +64,7 @@ These are the type tests of an IBR unit (Clause 5), balanced only.
 
 | Test | Clause | What runs | Judged on |
 |---|---|---|---|
-| `lvrt` | 5.11.3, Table 18 | separate runs at 0, 0.10, 0.25, 0.50, 0.70 pu for 0.32/0.32/1.2/3.0/6.0 s (AUX 0.16/0.16/1.2/2.5/3.0); `90` (1800 s) on request | current kept, back to the operating point, damping |
+| `lvrt` | 5.11.3, Table 18 | separate runs at 0, 0.10, 0.25, 0.50, 0.70 pu for 0.32/0.32/1.2/3.0/6.0 s (AUX 0.16/0.16/1.2/2.5/3.0); `90` (1800 s) on request | current kept (not at 0 pu: below 0.10 pu IEEE 2800-2022 Tables 11/12 allow current blocking), back to the operating point, damping |
 | `hvrt` | 5.11.3, Table 18 | 1.20 pu for 1.0 s at the largest `scr` only (5.11.2); `110` (1800 s) on request | same |
 | `consecutive` | 5.11.8, Table 20 | 0 pu 0.32 s, 20 cycles at nominal, 0.20 pu 0.88 s (AUX 0.16 / 1.04 s) | same |
 | `pcrt` | 5.11.7 | +25°, 0, −25°, 0 | back to the operating point, damping |

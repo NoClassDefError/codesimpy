@@ -11,6 +11,14 @@ project:
     - file: components.md
     - file: systems.md
     - file: validation.md
+    # Chinese version: same pages; labels carry the prefix zh-.
+    - title: 中文文档
+      children:
+        - file: ../README.zh-CN.md
+        - file: zh/guide.md
+        - file: zh/components.md
+        - file: zh/systems.md
+        - file: zh/validation.md
 site:
   template: book-theme
   options:

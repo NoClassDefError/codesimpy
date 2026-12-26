@@ -180,7 +180,9 @@ class Compliance:
                          "family": "ridethrough", "model": "emt", "power": (1.0, 0.3), "continuous": "0.90-1.10",
                          "profile": "separate", "restore": False,
                          "tables": {category: {"table": "Table 18", "default": ("0", "10", "25", "50", "70"), "conditions": {
-                             "0": (0.00, times[0], "mandatory", "0.00-0.10"),
+                             # Below 0.10 pu: permissive operation (IEEE 2800-2022 Tables 11, 12): current
+                             # blocking is allowed (7.2.2.3.3), so the current is not judged.
+                             "0": (0.00, times[0], "permissive", "0.00-0.10"),
                              "10": (0.10, times[0], "mandatory", "0.10-0.25"),
                              "25": (0.25, 1.20, "mandatory", "0.25-0.50"),
                              "50": (0.50, times[1], "mandatory", "0.50-0.70"),
@@ -645,11 +647,12 @@ class Compliance:
                     emit(name, [], {**off, **defaults, **power(level)}, steps, level, {}, values, note)
 
             elif spec["family"] == "ridethrough":  # consecutive (2800.2 5.11.8, Table 20)
-                # The first fault, 20 cycles at nominal, the second fault, then nominal.
+                # The first fault, 20 cycles at nominal, the second fault, then nominal. Below 0.10 pu:
+                # permissive operation (IEEE 2800-2022 Tables 11, 12).
                 (v1, t1), (v2, t2) = spec["events"][category]
-                steps = [{"condition": f"{v1:g} pu", "mode": "mandatory", "voltage": v1, "hold": t1},
+                steps = [{"condition": f"{v1:g} pu", "mode": "permissive" if v1 < 0.10 else "mandatory", "voltage": v1, "hold": t1},
                          {"condition": "between", "mode": "continuous", "voltage": 1.0, "hold": spec["gapCycles"] / fN},
-                         {"condition": f"{v2:g} pu", "mode": "mandatory", "voltage": v2, "hold": t2},
+                         {"condition": f"{v2:g} pu", "mode": "permissive" if v2 < 0.10 else "mandatory", "voltage": v2, "hold": t2},
                          {"condition": "return", "mode": "continuous", "voltage": 1.0, "hold": hold or self.HOLD_S}]
                 for level in powers:
                     emit(name, [], {**off, **defaults, **power(level)}, steps, level, {"table": "Table 20"}, values, note)

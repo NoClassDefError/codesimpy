@@ -1,5 +1,7 @@
 # CodeSim - Building power system symbolically!
 
+English | [简体中文](README.zh-CN.md)
+
 <p align="center">
   <img src="Icon.png" alt="CodeSim icon" width="160">
 </p>
@@ -10,87 +12,110 @@ This toolkit enables numerical simulation, small-signal and interaction analysis
 
 <video src="docs/figures/codesim-intro.mp4" poster="docs/figures/codesim-intro-poster.png" controls muted playsinline width="100%"></video>
 
-<p align="center"><a href="docs/figures/codesim-intro.mp4">▶ Watch the 2-minute intro with sound (MP4, 21 MB)</a></p>
+<p align="center"><a href="https://noclassdeferror.github.io/codesimpy/">▶ Watch the 2-minute intro on the website</a></p>
 
-![CodeSim interface](image.png)
+![Left: topology overview of a 9,219-bus network. Right: one-line diagram around one bus, with the component inspector](docs/figures/screenshot-network.png)
+
+![Signals view with EMT results of a CIGRE network: voltage, power and angle](docs/figures/screenshot-signals.png)
 
 ## Features
 
 Tired of dragging messy control blocks and circuit elements in Simulink / PSCAD?  Here are the reasons for choosing CodeSim!
 
 - Symbolic EMT level device and network equations with inspectable state-space ODEs.
-- Construct device models and systems based on short python objects with templates, which is transparent and AI-friendly.
-- EMT level time-domain simulations with event handling.
+- Device models are short Python classes and systems are SPICE netlists (`.cir`), which is transparent and AI-friendly.
+- EMT level time-domain simulations with event handling; the model and the stiff `radau` solver are compiled to machine code with Numba.
 - Auto steady-state initialization and power-flow analysis.
 - Auto convert EMT model into RMS model for time-domain simulations.
 - Symbolic small-signal analysis, eigenvalues, dominant states, and participation factors.
 - Converter-interaction analysis for identifying the critical feedback loop.
+- Compliance tests of a device against IEEE 1547.1, IEEE 2800.2 and the EU grid code RfG, set up in the netlist.
+- EMT results [checked against Simscape Electrical](docs/validation.md).
 - Well-designed UI for tuning parameters, developing new models, thanks to VS Code platform.
 - Open source, light-weight and fast startup.
 
-## Requirements
+## Getting started
 
-- Python 3.10 or newer.
-- Python packages: `numpy`, `scipy`, and `sympy` (installed automatically by pip).
-- Visual Studio Code with the Microsoft Python extension for the graphical interface.
-- Node.js and npm only when developing or rebuilding the extension.
+There are two ways to use CodeSim:
 
-## Quick start
+- **[With the VS Code extension](#option-a-with-the-vs-code-extension)** (recommended): graphical interface; the extension installs the Python backend for you.
+- **[Without the VS Code extension](#option-b-without-the-vs-code-extension)**: install the package with pip and use it from Python scripts or notebooks.
 
-### 1. Install the Python backend
+Both need:
 
-Install Python 3.10 or newer, then clone this repository and install it with pip:
+- [Python](https://www.python.org/downloads/) 3.10 or newer. The Python packages CodeSim depends on are installed automatically.
+- [Git](https://git-scm.com/downloads) on the `PATH`: `codesimpy` is installed from this repository, not from PyPI.
+
+### Option A: with the VS Code extension
+
+The graphical interface is the **GridScope** extension ([frontend repository](https://github.com/NoClassDefError/codesim_frontend)). It needs VS Code 1.140 or newer.
+
+1. **Install the extension.** Download `gridscope-<version>.vsix` from the [latest release](https://github.com/NoClassDefError/codesim_frontend/releases/latest). In VS Code, open the Command Palette (`Ctrl+Shift+P`), run **Extensions: Install from VSIX...** and select the file. The Microsoft Python extension is installed with it.
+2. **Open a folder** (**File → Open Folder...**) for your own systems and the results. It can be empty.
+3. **Choose the Python environment.** Run **Python: Select Interpreter** from the Command Palette. The backend is installed into, and runs in, this environment.
+4. **Select the backend.** Run **GridScope: Select Backend** and choose **codesim**. If it is not installed in that environment, confirm with **Install** and wait for the installation to finish. You do not need to run pip yourself.
+5. **Start the backend.** Open **GridScope** in the activity bar and press the power button. It turns green when the backend is running.
+6. **Load a system.** Pick one from the drop-down, for example `IEEE1547_NL__GFM_A_C_LC`. Edit its parameters or inspect its components in the topology view.
+7. **Run an analysis.** Open **Signals** (waveform icon) and run **EMT**, **RMS**, **Small signal** or **Interaction**.
+
+Good to know:
+
+- **Updates:** choosing **codesim** again in **GridScope: Select Backend** offers an update when this repository has a newer commit.
+- **Your own source checkout:** choose **Select on your own…** in **GridScope: Select Backend** and pick a cloned `codesimpy` folder (keep that folder name).
+- **Changing the environment:** after **Python: Select Interpreter**, select the backend again, so that it is installed there if missing, and restart it.
+- **Your own systems:** `.cir` netlists and `@system` classes are read from the open folder; **GridScope: Select User Workspace Folder** chooses another one.
+- **Installation fails:** the pip output is in the **GridScope** channel of the Output panel.
+
+Settings and all commands are described in the [extension README](https://github.com/NoClassDefError/codesim_frontend#readme).
+
+### Option B: without the VS Code extension
+
+1. **Install the package**, preferably in a virtual environment:
+
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1        # Linux/macOS: source .venv/bin/activate
+   python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
+   python -m pip install matplotlib   # only for the figure below
+   ```
+
+2. **Run a built-in system.** Save this as `first_run.py`:
+
+   ```python
+   import matplotlib.pyplot as plt
+   from codesimpy.systems import IEEE1547_NL__GFM_A_C_LC
+
+   system = IEEE1547_NL__GFM_A_C_LC()
+
+   # Steady-state operating point, from the power flow.
+   op = system.initialize()
+
+   # EMT simulation from there; the end time and step come from the .tran card of the netlist.
+   emt = system.simulate(InitialState=op["state"], saveSnapshot=False)
+
+   # Small-signal analysis at the operating point.
+   print("unstable poles:", system.smallSignal.analyze(op)["unstablePoleCount"])
+
+   # Bus voltages during the voltage dip.
+   plt.plot(emt["time_s"], emt["signals"]["busVoltageMagnitude"], label=system.busNames)
+   plt.xlabel("Time (s)")
+   plt.ylabel("Bus voltage (pu)")
+   plt.legend()
+   plt.show()
+   ```
+
+   ```powershell
+   python first_run.py
+   ```
+
+3. **Run your own netlist.** See [Run it from Python](docs/guide.md#guide-run-python) for loading a `.cir` file and for the RMS simulation.
+
+To update, uninstall the package and install it again:
 
 ```powershell
-python -m pip install git+https://github.com/NoClassDefError/codesimpy.git 
+python -m pip uninstall codesimpy
+python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
 ```
-
-The package can then be used from Python (`import codesimpy`).
-
-### 2. Install the VS Code extension
-
-1. Open the VS Code **Extensions** view.
-2. Open the `...` menu and choose **Install from VSIX...**.
-3. Select the `codesim-frontend-*.vsix` file from the [frontend repository](https://github.com/NoClassDefError/codesim_frontend).
-4. Reload the VS Code window.
-
-### 3. Configure CodeSim
-
-Then you should see the codesim dialog in the VS Code sidebar. If not, right click the left toolbar and select codesim.
-
-![alt text](image-1.png)
-
-Open the Command Palette (The textarea on the top of VSCode) and run:
-
-- **Python: Select Interpreter** to choose the Python environment CodeSim will use.
-- **CodeSim: Select Backend** to choose which `codesimpy` the backend runs:
-  - **Installed package (pip)**: the `codesimpy` installed in step 1. The list shows where it is installed in the selected interpreter; if it is missing there, you are offered to select another interpreter.
-  - **Source checkout…**: a cloned `codesimpy` folder (keep the folder name `codesimpy`) or a folder that contains it.
-  - **Automatic**: a `codesimpy` checkout in the open workspace if there is one, otherwise the installed package.
-- **CodeSim: Select User Workspace Folder** to choose the folder scanned for your own `@system` classes (default: the first folder open in VS Code).
-
-Both are also in the CodeSim sidebar, next to the 'Start python backend' button: click the backend path to change the backend, and the folder icon (followed by the user workspace path) to change the user workspace.
-
-CodeSim does not keep a separate Python executable setting. Each time the backend starts, it uses the active interpreter from the Microsoft Python extension for the current workspace. To switch environments, stop the CodeSim backend, run **Python: Select Interpreter**, choose the new environment, and start the backend again.
-
-The commands above write these settings, which can also be edited directly:
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `codesim-frontend.backendPath` | empty | Source checkout containing `codesimpy`. Empty checks the open workspace folders, then the installed package. |
-| `codesim-frontend.useInstalledBackend` | `false` | Always use the pip-installed `codesimpy`, ignoring `backendPath` and workspace checkouts. |
-| `codesim-frontend.userWorkspace` | empty | Folder scanned for user `@system` classes. Empty uses the first workspace folder. |
-
-Click 'Start python backend' icon, if successful, the button will turn green. Then you should see the example systems in the dropdown list.
-
-### 4. Load and analyse a system
-
-1. Select a system from the dropdown. Selecting it loads the model automatically.
-2. Edit parameters or inspect components in the topology view.
-3. Open **Signals** using the waveform icon.
-4. Run **Simulate**, **Small signal**, or **Interaction** from the Signals toolbar.
-
-The topology toolbar also provides refresh, automatic layout, and layout-save actions. The Signals view allows plots to be added or closed and signals to be assigned from the list on the right.
 
 ## Included systems
 
@@ -100,17 +125,21 @@ Systems are named like a serial number, `Network__Unit__Unit`. A unit is a conve
 | Segment | Codes |
 | --- | --- |
 | Role | `GFM` grid-forming, `GFL` grid-following |
-| Control | `A` virtual admittance + current PI; `C` GFL with current references |
-| Limiter | `C` circular limit on the current reference; `F` GFL FRT/LVRT current priority |
+| Control | `A` virtual admittance + current PI; `D` direct (EMF behind the filter, no inner loops); `C` GFL with current references |
+| Limiter | `C` circular limit on the current reference; `L` linear adaptive virtual impedance; `F` GFL FRT/LVRT current priority |
 | Filter | `LC` with filter (terminal) capacitor; `L` without |
-| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `IEEE1547` compliance-test bench. `_NL` marks a netlist (`.cir`) system |
+| Network | `SMIB` one unit + infinite bus; `CIGRE4` four-node CIGRE reduction (buses 7, 8, 9); `CIGRE14` full CIGRE MV feeder; `CIGRE14DER` CIGRE MV network with DER units; `IEEE1547`, `RFG` compliance-test benches. `_NL` marks a netlist (`.cir`) system |
 
 | System | Description |
 | --- | --- |
 | `SMIB_NL__SG` | Synchronous generator with a terminal capacitor on an infinite bus |
 | `CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L` | Four-node CIGRE reduction with the virtual-admittance GFM and the current-reference GFL |
 | `CIGRE14_NL__GFM_A_C_LC__GFL_C_F_L` | Full CIGRE MV 14-bus feeder with GFM and GFL, fault cleared on the GFM angle |
+| `CIGRE14DER_NL__GFM_D_L_LC` | CIGRE TB 575 MV network (feeders 1 and 2) with the battery, photovoltaic, fuel-cell and other DER units of its application example |
 | `IEEE1547_NL__GFM_A_C_LC`, `IEEE1547_NL__GFM_D_L_L`, `IEEE1547_NL__GFL_C_F_L` | One converter behind a grid branch to the test source; examples of the IEEE Std 1547.1 compliance tests |
+| `RFG_NL__SG_TG_PSS` | Synchronous generator with governor, turbine and PSS; example of the RfG compliance tests |
+| `CASE9241PEGASE_NL` | 9,241-bus European transmission network (MATPOWER data); for viewing large networks, simulation not tested |
+| `case_ACTIVSg25k` | 277-bus 69 kV subsystem of the synthetic 25,000-bus grid (MATPOWER data); not simulated yet |
 
 Every built-in system is a SPICE netlist in `systems/` (one `NetlistSystem` class per `.cir` file, named after the file); its title and comments describe it.
 
@@ -124,26 +153,25 @@ The repository root is the `codesimpy` package. The VS Code extension lives in a
 codesimpy/
 ├─ api/
 │  ├─ cli.py                  Resident stdio service and analysis endpoints
-│  └─ output_mat_factory.py  Stdout and snapshot serialization
-├─ components/                Converter, machine, source, and load models
+│  ├─ output_json_factory.py  Messages and streamed results for the extension
+│  └─ output_mat_factory.py   Result files (.mat)
+├─ components/                Converter, machine, source, and capacitor models
 ├─ core/
 │  ├─ device.py               Device base class
 │  ├─ system.py               Initialization, integration, and signals
+│  ├─ netlist_system.py       SPICE netlist (.cir) reader
 │  ├─ rl_grid.py              Symbolic/numerical RL network model
-│  └─ small_signal_analyzer.py
-├─ systems/                   Runnable system definitions
-├─ tests/                     Python unit and service tests (not installed)
-├─ docs/                      Jupyter Book sources: model-building guide, component and system references
+│  ├─ symbolic.py             Symbolic Jacobians and compilation with Numba
+│  ├─ solver.py               Compiled Radau solver
+│  ├─ small_signal_analyzer.py  Small-signal and interaction analysis
+│  ├─ transient_voltage_analyzer.py
+│  └─ compliance.py           Compliance tests
+├─ systems/                   Built-in systems (.cir netlists)
+├─ docs/                      Jupyter Book sources: model-building guide, component and system references, validation (Chinese in docs/zh/)
 ├─ registry.py                @system registry and workspace discovery
 ├─ pyproject.toml             Package metadata
 ├─ README.md
 └─ LICENSE
-```
-
-Run the tests from the directory that contains the checkout:
-
-```powershell
-python -m unittest discover -s codesimpy/tests -t .
 ```
 
 ## Extending CodeSim
@@ -155,17 +183,17 @@ See the [model-building guide](docs/guide.md). It walks through writing a compon
 - Three-phase unbalanced systems have not yet been validated.
 - Detailed switching models and switching events are not supported.
 - The project is a research-oriented model library rather than a replacement for switching-level EMT tools.
-- The network has RL branches only: no transformers (tap or phase shift), switches, or mutual coupling yet.
+- The network has series RL branches and shunt capacitors only: no transformers (tap or phase shift), switches, or mutual coupling yet.
 
 Planned work, roughly in this order:
 
-1. **Network building blocks**: a network builder, transformers, switches and switching schedules, impedance loads and grid equivalents. These unlock the balanced CIGRE TB 575 benchmarks.
-2. **Impedance scanner**: an analytical subsystem impedance at any cut (built on the small-signal analyzer), and a numerical EMT frequency sweep to validate it.
-3. **Static voltage stability**: PV curves by continuation power flow, QV curves, device limits and modal analysis.
-4. **GPU EMT engine**: batch (ensemble) simulation on CUDA GPUs, generated from the existing symbolic model.
-5. **More benchmarks**: a standard-parameter synchronous generator, then the TB 575 HV transmission, resource-side and MV islanding benchmarks.
-6. **Unbalanced systems**: a three-phase (αβ0) network, then an arbitrary conductor count per node with unbalanced power flow, then the NA MV and LV benchmarks.
-7. **Intra-model GPU parallelism** for large networks.
+1. **Automatic compliance tests**: complete the type tests that run from the netlist (`.compliance` and `.ctest` cards) with automatic pass/fail results, for IEEE 1547.1, IEEE 2800.2 and the EU grid code RfG.
+2. **Parallel simulation of large systems**: an algorithm that splits a large network into parts and simulates them in parallel.
+3. **More device models**, using the Simscape Electrical Specialized Power Systems (SPS) and PSCAD libraries as reference: transformers, induction machines, DFIG and PMSG wind turbines, PV and battery units, MMC-HVDC, STATCOM and SVC, standard exciters, governors and stabilizers, and static and dynamic loads.
+4. **Impedance scanner**: an analytical subsystem impedance at any cut (built on the small-signal analyzer), and a numerical EMT frequency sweep to validate it.
+5. **Static voltage stability**: PV curves by continuation power flow, QV curves, device limits and modal analysis.
+6. **More benchmarks**: a standard-parameter synchronous generator, then the TB 575 HV transmission, resource-side and MV islanding benchmarks.
+7. **Unbalanced systems**: a three-phase (αβ0) network, then an arbitrary conductor count per node with unbalanced power flow, then the NA MV and LV benchmarks.
 
 ## License and policies
 

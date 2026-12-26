@@ -1291,10 +1291,20 @@ class NetlistSystem(System):
                                         for key, code in self._measureCodes.items()}
         return signals
 
-    def simulate(self, time_s: Any, *, saveSnapshot: bool = True, **settings: Any) -> dict[str, Any]:
+    def simulate(self, time_s: Any = None, *, saveSnapshot: bool = True, **settings: Any) -> dict[str, Any]:
         """``System.simulate``, then the ``.meas`` results in ``result["measurements"]``
-        (``{name: value}``; ``nan`` and a warning when a measurement fails)."""
+        (``{name: value}``; ``nan`` and a warning when a measurement fails).
+
+        Without ``time_s`` the run follows the netlist: the end time and output step of
+        ``.tran``, with the PWL and event times as breakpoints."""
         cls = type(self)
+        if time_s is None:
+            p = self.parameters
+            settings.setdefault("Breakpoints_s", p["breakpoints_s"])
+            time_s = np.unique(np.r_[
+                np.arange(0.0, p["validationTime_s"], p["outputStep_s"]),
+                p["validationTime_s"], p["breakpoints_s"],
+            ])
         result = super().simulate(time_s, saveSnapshot=False, **settings)
         series = result["signals"].pop("measureSeries", {})
         if cls._measures or cls._meas:

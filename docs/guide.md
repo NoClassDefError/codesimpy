@@ -564,7 +564,7 @@ The converter injects its current at the PCC, which is joined to the infinite bu
 (guide-n-file)=
 ### Step 1 — File and title
 
-Create `my_smib.cir` in your workspace. In VS Code, the {kbd}`New netlist` button in the topology toolbar (or *CodeSim: New Netlist System* in the explorer context menu) creates a template. The first line is always the title, shown in the system dropdown; the file name is the system id. Lines starting with `*` are comments.
+Create `my_smib.cir` in your workspace. In VS Code, the {kbd}`New netlist` button in the topology toolbar (or *GridScope: New Netlist System* in the explorer context menu) creates a template. The first line is always the title, shown in the system dropdown; the file name is the system id. Lines starting with `*` are comments.
 
 ```{code} spice
 :caption: my_smib.cir — title
@@ -819,6 +819,8 @@ class MyGFM(Device):
 (guide-run)=
 ## 5. Run it
 
+To install CodeSim, with or without the VS Code extension, see [Getting started](../README.md#getting-started).
+
 ### In VS Code
 
 ![alt text](figures/image.png)
@@ -826,6 +828,7 @@ class MyGFM(Device):
 2. Select the system by its title, edit the `.param` values, and run {kbd}`EMT`, {kbd}`RMS`, {kbd}`Small signal` or {kbd}`Interaction`; {kbd}`Stop` ends a running simulation and keeps the samples computed so far. Netlist errors are reported with their file and line.
 3. Check the equations in Small signal → *Symbolic model*, one device at a time.
 
+(guide-run-python)=
 ### From Python
 
 ```{code} python

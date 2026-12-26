@@ -20,20 +20,22 @@ actual behaviour, and a minimal reproducer.
 
 ## Development setup
 
-The Python backend requires Python with NumPy, SciPy, and SymPy. The test suite
-also uses pytest.
+The Python backend requires Python 3.10 or newer and the packages listed in
+`pyproject.toml`. The test suite also uses pytest.
 
 ```powershell
-python -m pip install numpy scipy sympy pytest
+python -m pip install h5py numba numpy orjson scipy sympy pytest
 python -m pytest codesimpy/tests
 ```
 
-The VS Code extension and webview are under `frontend`.
+The VS Code extension and webview are in a separate
+[frontend repository](https://github.com/NoClassDefError/codesim_frontend).
 
 ```powershell
-cd frontend
+git clone https://github.com/NoClassDefError/codesim_frontend.git
+cd codesim_frontend
 npm ci
-npm run build
+npm run compile
 npm run lint
 ```
 
