@@ -1,0 +1,34 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% dq equivalent circuits of components/sg.py. Field side left, terminal right, i_d and i_q leave the
+% machine. The rotor branches reproduce the matrices X_d and X_q of the documentation exactly.
+\begin{circuitikz}
+  % d axis: terminal v_d = p psi_d - w psi_q - Rs id
+  \draw (0,0) to[V, invert, l={$e_{fd}$}] (0,2) to[R, l={$R_{fd}$}] (1.4,2) to[L, l={$X_{fd}{-}X_{f1d}$}] (3.2,2) coordinate (r);
+  \draw[sig] (0.12,1.78) -- ++(0.55,0) node[midway, below, sgn] {$i_{fd}$};
+  \draw (r) to[L, l_={$X_{1d}{-}X_{f1d}$}] (3.2,0.95) to[R, l_={$R_{1d}$}] (3.2,0);
+  \draw[sig] (3.42,0.12) -- ++(0,0.5) node[midway, right, sgn] {$i_{kd}$};
+  \draw (r) to[L, l={$X_{f1d}$}] (4.9,2) coordinate (m) to[L, l={$X_{ad}$}] (4.9,0);
+  \draw (m) to[L, l={$X_l$}] (6.4,2) to[cV, l={$\omega\psi_q$}] (7.8,2) to[R, l={$R_s$}] (9.0,2) -- (9.5,2) node[port] (t) {};
+  \draw[sig] (8.95,2.2) -- ++(0.5,0) node[midway, above, sgn] {$i_d$};
+  \draw (0,0) -- (9.5,0) node[port] {};
+  \node at (9.5,1.6) {$+$}; \node at (9.5,1.0) {$v_d$}; \node at (9.5,0.4) {$-$};
+  \node[dot] at (r) {}; \node[dot] at (m) {}; \node[dot] at (3.2,0) {}; \node[dot] at (4.9,0) {};
+  \draw[sig] (5.75,0.12) -- (5.75,1.88) node[midway, right, sgn] {$\dot\psi_{ad}$};
+  \node[ttl] at (4.75,-0.45) {(a) $d$ axis};
+  % q axis: terminal v_q = p psi_q + w psi_d - Rs iq
+  \begin{scope}[yshift=-3.5cm]
+    \coordinate (r) at (3.2,2); \coordinate (m) at (4.9,2);
+    \draw (3.2,0) to[R, l={$R_{1q}$}] (3.2,1) to[L, l={$X_{1q}$}] (r) -- (m) to[L, l={$X_{aq}$}] (4.9,0);
+    \draw[sig] (3.42,0.25) -- ++(0,0.5) node[midway, right, sgn] {$i_{kq}$};
+    \draw (m) to[L, l={$X_l$}] (6.4,2) to[cV, invert, l={$\omega\psi_d$}] (7.8,2) to[R, l={$R_s$}] (9.0,2) -- (9.5,2) node[port] {};
+    \draw[sig] (8.95,2.2) -- ++(0.5,0) node[midway, above, sgn] {$i_q$};
+    \draw (3.2,0) -- (9.5,0) node[port] {};
+    \node at (9.5,1.6) {$+$}; \node at (9.5,1.0) {$v_q$}; \node at (9.5,0.4) {$-$};
+    \node[dot] at (m) {}; \node[dot] at (4.9,0) {};
+    \draw[sig] (5.75,0.12) -- (5.75,1.88) node[midway, right, sgn] {$\dot\psi_{aq}$};
+    \node[ttl] at (4.75,-0.45) {(b) $q$ axis};
+  \end{scope}
+\end{circuitikz}
+\end{document}

@@ -20,6 +20,14 @@ $$
 
 虚拟导纳型 GFM：内电势驱动虚拟支路 $R_v+jL_v$ ，其电流作为滤波电感 $L_f$ 上内环 PI 电流控制的参考值，该参考值被限制在半径为 $I_{max}$ 的圆内。端口电容 $C$ 属于设备，因此输出为电容电压。电容电压超出 $V_{th}..V_{hi}$ 时冻结角度控制（故障穿越）：电压跌落期间限幅器使电流保持在 $I_{max}$ ，无法送出 $P_{ref}$ ，冻结角度后 $\delta$ 不会失控。取 $V_{th}=0$ 和较大的 $V_{hi}$ 可关闭冻结（CIGRE 故障清除系统即如此设置）。
 
+:::{figure} ../figures/gfm-a-c-lc.svg
+:label: fig-gfm-a-c-lc
+:alt: GFM_A_C_LC 电路图与框图
+:width: 100%
+
+GFM\_A\_C\_LC 的电路与控制。
+:::
+
 ### 状态、参考值与参数
 
 :::{list-table}
@@ -125,6 +133,14 @@ $$
 
 不带端口电容的 GFM\_A\_C\_LC。没有电容时换流器不能作为电压端口，因此换流器与端口母线之间的电网支路 $R_g+jL_g$ 内嵌在设备中：滤波电流和电网电流是同一电流 $\bm i$ ，电网电感被精确消去，换流器侧的 PCC 电压由计算重构。
 
+:::{figure} ../figures/gfm-a-c-l.svg
+:label: fig-gfm-a-c-l
+:alt: GFM_A_C_L 电路图与框图
+:width: 100%
+
+GFM\_A\_C\_L 的电路与控制。
+:::
+
 :::{list-table}
 :header-rows: 1
 
@@ -204,6 +220,14 @@ $$
 *电流端口* · `components/gfm_d_l_l.py`
 
 直接式 GFM：内电势 $\bm E=V_{ref}\,\bm e(\delta)$ 直接位于 $R_f+jL_f$ 之后，没有内环。电流超过 $I_{th}$ 时，由线性自适应虚拟阻抗 $Z_{VI}=k_{VI}\max(0,|\bm i_M|-I_{th})\,e^{j\theta_{VI}}$ 限流。没有端口电容（电流端口）；可内嵌电网支路 $R_g+jL_g$ ，因此滤波器和线路流过同一电流 $\bm i_M$ 。`Freeze` = 1 时，换流器电压 $|\bm v_M|$ 超出 $V_{th}..V_{hi}$ 期间冻结角度控制，电压恢复后冻结解除。
+
+:::{figure} ../figures/gfm-d-l-l.svg
+:label: fig-gfm-d-l-l
+:alt: GFM_D_L_L 电路图与框图
+:width: 100%
+
+GFM\_D\_L\_L 的电路与控制。
+:::
 
 ### 状态、参考值与参数
 

@@ -1,0 +1,31 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% Circuit and control of components/gfm_d_l_l.py; all control signals in the device dq frame.
+\begin{circuitikz}
+  \bridge{br}{0.9}{0}
+  \draw (br.east) -- (1.8,0) to[R, l={$R_f$}] (2.9,0) to[L, l={$L_f$}] (4.3,0) to[short, i={$\bm i_M$}] (5.2,0) node[dot] {} coordinate (c) to[R, l={$R_g$}] (6.4,0) to[L, l={$L_g$}] (7.8,0) -- (8.2,0) node[port] {} node[right] {to the bus ($\bm v_t$)};
+  \node[above] at (1.65,0) {$\bm v_{br}$}; \node[above] at (c) {$\bm v_M$};
+  \draw[bus] (7.9,-0.35) -- (7.9,0.35);
+  \draw[dashed, line width=0.4pt] (0.05,-0.65) rectangle (7.65,0.75);
+  \node[ttl] at (4.8,-1.05) {(a) Circuit; the dashed box is the device};
+  \begin{scope}[yshift=-3.6cm]
+    \node[sum] (a) at (0,0) {}; \node[blk] (kp) at (1.1,0) {$K_p$}; \node[sum] (x) at (2.4,0) {$\times$}; \node[blk] (i) at (3.6,0) {$\dfrac1s$};
+    \node[blk] (e) at (5.5,0) {$V_{ref}\begin{bmatrix}\cos\delta\\ \sin\delta\end{bmatrix}$}; \node[sum] (b) at (7.7,0) {};
+    \node[blk] (h) at (2.4,1.2) {hold};
+    \draw[sig] (-1.0,0) node[left] {$P_{ref}$} -- node[sgn, above, pos=0.75] {$+$} (a);
+    \draw[sig] (0,0.75) node[above left, xshift=6pt] {$\bm v_M\!\cdot\bm i_M$} -- node[sgn, right, pos=0.85] {$-$} (a);
+    \draw[sig] (a) -- (kp); \draw[sig] (kp) -- (x); \draw[sig] (x) -- node[above] {$\dot\delta$} (i); \draw[sig] (i) -- node[above] {$\delta$} (e);
+    \draw[sig] (1.6,1.2) node[left] {$|\bm v_M|$} -- (h); \draw[sig] (h) -- (x);
+    \node[right, font=\scriptsize] at (h.east) {0 outside $V_{th}\ldots V_{hi}$ (if Freeze${}=1$), else 1};
+    \draw[sig] (e) -- node[above, pos=0.45] {$\bm E$} node[sgn, below, pos=0.82] {$+$} (b); \draw[sig] (b) -- ++(1.2,0) node[right] {$\bm v_{br}$};
+    \node[blk] (abs) at (1.1,-1.7) {$|\cdot|$}; \node[blk] (z) at (4.3,-1.7) {$k_{VI}\max(0,|\bm i_M|{-}I_{th})\,e^{j\theta_{VI}}$}; \node[sum] (m) at (7.7,-1.7) {$\times$};
+    \draw[sig] (-1.0,-1.7) node[left] {$\bm i_M$} -- (abs); \draw[sig] (abs) -- (z); \draw[sig] (z) -- node[above] {$Z_{VI}$} (m);
+    \node[dot] at (-0.3,-1.7) {}; \draw[sig] (-0.3,-1.7) -- (-0.3,-2.5) -| (m);
+    \draw[sig] (m) -- node[right, pos=0.4] {$\bm v_{VI}$} node[sgn, left, pos=0.88] {$-$} (b);
+    \node[blk] (f) at (11.0,0) {$\dfrac1s$}; \draw[sig] (10.1,0) -- (f); \node[above] at (10.2,0) {$\omega_{ref}$}; \draw[sig] (f) -- ++(0.9,0) node[right] {$\theta$};
+    \node[ttl] at (4.2,-3.0) {(b) Active power control (top) and adaptive virtual impedance (bottom)};
+    \node[ttl] at (11.0,-0.85) {(c) Frame angle};
+  \end{scope}
+\end{circuitikz}
+\end{document}

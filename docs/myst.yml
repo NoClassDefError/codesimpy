@@ -2,7 +2,8 @@
 # Build:   cd docs && jupyter book build --html     -> docs/_build/html
 # Preview: cd docs && jupyter book start
 # The Chinese site is a project of its own, docs/zh/myst.yml, with the same file names.
-# Keep both tables of contents in step; language-switch.mjs links the pages to each other.
+# Keep both tables of contents in step. The top-bar links are in navbar.md; the language link opens
+# the same page of the other site (language-switch.js, appended to the build by docs.yml).
 version: 1
 project:
   title: CodeSim documentation
@@ -19,6 +20,7 @@ project:
         - file: guide-netlist-reference.md
         - file: guide-python.md
         - file: guide-run.md
+        - file: guide-compliance.md
     - title: Component library
       children:
         - file: components.md
@@ -29,11 +31,18 @@ project:
     - title: Systems and validation
       children:
         - file: systems.md
+        - file: systems-smib.md
+        - file: systems-cigre.md
+        - file: systems-large.md
         - file: validation.md
 site:
   template: book-theme
+  parts:
+    navbar_end: navbar.md
   options:
     folders: true
     logo: figures/logo.png
     logo_text: CodeSim
     favicon: figures/logo.png
+    style: site.css
+    internal_domains: noclassdeferror.github.io

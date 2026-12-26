@@ -12,6 +12,14 @@ label: cmp-gfl
 
 库中唯一的跟网型换流器。它直接由电流参考值驱动（没有功率或电压外环），包含 PLL、电流内环 PI、FRT/LVRT 无功电流优先级和滤波电感。如需端口电容，可在同一母线上另加一个 [Capacitor](#cmp-Capacitor)。可内嵌电网阻抗 $R_g+jL_g$ ，使设备能直接接在无穷大母线上。所有方程都写在 PLL 坐标系中： $\theta$ 是 PLL 角度。
 
+:::{figure} ../figures/gfl-c-f-l.svg
+:label: fig-gfl-c-f-l
+:alt: GFL_C_F_L 电路图与框图
+:width: 100%
+
+GFL\_C\_F\_L 的电路与控制。
+:::
+
 ### 状态、参考值与参数
 
 :::{list-table}

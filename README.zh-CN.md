@@ -27,7 +27,7 @@ AI时代，大模型已经能够阅读、编写和运行工程代码，但传统
 - 自动将 EMT 模型转换为 RMS 模型进行时域仿真。
 - 符号化小信号分析：特征值、主导状态和参与因子。
 - 换流器交互作用分析，用于识别关键反馈回路。
-- 设备合规性测试，覆盖 IEEE 1547.1、IEEE 2800.2 和欧盟并网规范 RfG，在网表中配置。
+- [设备合规性测试](docs/zh/guide-compliance.md)，覆盖 IEEE 1547.1、IEEE 2800.2 和欧盟并网规范 RfG，在网表中配置。
 - EMT 结果已[与 Simscape Electrical 对比验证](docs/zh/validation.md)。
 - 依托 VS Code 平台的图形界面，便于调参和开发新模型；也可以选择直接调用API纯代码操作。
 - 开源、轻量、启动快。
@@ -68,13 +68,11 @@ CodeSim 有两种使用方式：
 
 ### 方式二：不使用 VS Code 扩展
 
-1. **安装软件包**，建议使用虚拟环境：
+1. **安装软件包**：
 
    ```powershell
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1        # Linux/macOS：source .venv/bin/activate
-   python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
-   python -m pip install matplotlib   # 仅用于下面的绘图
+   pip install git+https://github.com/NoClassDefError/codesimpy.git
+   pip install matplotlib   # 仅用于下面的绘图
    ```
 
 2. **运行内置系统**，将以下内容保存为 `first_run.py`：
@@ -111,8 +109,8 @@ CodeSim 有两种使用方式：
 更新时，先卸载再重新安装：
 
 ```powershell
-python -m pip uninstall codesimpy
-python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
+pip uninstall codesimpy
+pip install git+https://github.com/NoClassDefError/codesimpy.git
 ```
 
 ## 内置系统
@@ -161,7 +159,7 @@ codesimpy/
 
 ## 扩展 CodeSim
 
-参见[建模指南](docs/zh/guide.md)。它逐步讲解如何[编写元件](docs/zh/guide-component.md)，如何用 [SPICE 网表](docs/zh/guide-netlist.md)或 [Python 类](docs/zh/guide-python.md)编写系统，以及如何[运行](docs/zh/guide-run.md)。
+参见[建模指南](docs/zh/guide.md)。它逐步讲解如何[编写元件](docs/zh/guide-component.md)，如何用 [SPICE 网表](docs/zh/guide-netlist.md)或 [Python 类](docs/zh/guide-python.md)编写系统，如何[运行](docs/zh/guide-run.md)，以及如何进行[合规性测试](docs/zh/guide-compliance.md)。
 
 ## 当前限制与路线图
 

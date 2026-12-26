@@ -32,10 +32,10 @@ label: guide-n-reference
   - 由状态触发的事件，在 `FROM` 之后的第一次穿越时检测到。
 * - `.probe tran name=par('expr') ...`
   - 附加输出信号，显示在前端。
-* - `.compliance standard eut=Xname terminal=node category=I|II|III [key=value ...]`
-  - 合规性型式试验（IEEE 1547.1-2020）：被测设备、其端子与额定值，以及测试电源的强度。在信号面板的 *Compliance* 选项卡中运行；参见 `COMPLIANCE_PLAN.md` 以及示例 `IEEE1547_NL__GFM_A_C_LC`、`IEEE1547_NL__GFM_D_L_L`、`IEEE1547_NL__GFL_C_F_L`。
+* - `.compliance standard eut=Xname terminal=node [key=value ...]`
+  - 设备的合规性测试：标准（`ieee1547.1`、`ieee2800.2`、`rfg`）、被测设备、其端子与额定值，以及测试电源。见[合规性测试](./guide-compliance.md)。
 * - `.ctest test [key=value ...]`
-  - 单项合规性测试（`lvrt`、`hvrt`、`pcrt`、`lfrt`、`hfrt`、`rocof`、`limitp`、`pf`、`voltvar`、`voltvar_vref`、`wattvar`、`q`、`voltwatt`、`freqwatt_over`、`freqwatt_under`）；没有 `.ctest` 卡时运行全部测试。
+  - 单项合规性测试；没有 `.ctest` 卡时运行该标准的全部测试。见[测试项目](#guide-ct-tests)。
 :::
 
 `.meas` 和 `.probe` 表达式中可使用：`V(n)`（α 轴瞬时值）、`V(n1,n2)`、`VM(n)`、`VM(n1,n2)`、`VP(n)`（rad，相对于参考母线）、`I(Rname|Lname)`、`IM(...)`、设备状态 `@xname[state]` 和 `time`。

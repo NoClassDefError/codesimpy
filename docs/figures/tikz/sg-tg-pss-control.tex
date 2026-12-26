@@ -1,0 +1,46 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% Governor, turbine, rotor, PSS and AVR of components/sg_tg_pss.py (time constants in seconds).
+\begin{tikzpicture}
+  \node[sum] (a) at (0,0) {}; \node[blk] (db) at (1.15,0) {};
+  \draw[line width=0.3pt] (0.83,0) -- (1.47,0) (1.15,-0.27) -- (1.15,0.27);
+  \draw[line width=0.8pt] (0.83,-0.22) -- (1.02,0) -- (1.28,0) -- (1.47,0.22); \node[font=\scriptsize, above] at (db.north) {$\pm db$};
+  \node[blk] (r) at (2.4,0) {$\dfrac1R$}; \node[lim] (l1) at (3.65,0) {}; \sat{l1}{$dP_{max}$}{$-dP_{max}$}
+  \node[sum] (b) at (4.75,0) {}; \node[lim] (l2) at (5.85,0) {}; \sat{l2}{$P_{max}$}{$P_{min}$}
+  \node[blk] (tg) at (7.75,0) {$\dfrac{1}{1+sT_g}$}; \node[blk] (tt) at (9.85,0) {$\dfrac{1}{1+sT_t}$};
+  \draw[sig] (-1.0,0) node[left] {$\omega_{ref}$} -- node[sgn, above, pos=0.75] {$+$} (a);
+  \draw[sig] (0,-0.95) node[below] {$\omega$} -- node[sgn, right, pos=0.8] {$-$} (a);
+  \draw[sig] (a) -- (db); \draw[sig] (db) -- (r); \draw[sig] (r) -- (l1); \draw[sig] (l1) -- node[sgn, above, pos=0.7] {$+$} (b);
+  \draw[sig] (4.75,0.95) node[above] {$P_{ref}$} -- node[sgn, right, pos=0.8] {$+$} (b);
+  \draw[sig] (b) -- (l2); \draw[sig] (l2) -- node[above] {$P_c$} (tg); \draw[sig] (tg) -- node[above] {$P_v$} (tt); \draw[sig] (tt) -- ++(1.3,0) node[right] {$P_m$};
+  \node[ttl] at (5,-1.55) {(a) Governor and turbine};
+  \begin{scope}[yshift=-3.1cm]
+    \node[sum] (a) at (2.4,0) {}; \node[blk] (m) at (4.1,0) {$\dfrac{1}{Ms}$}; \node[blk] (i) at (7.75,0) {$\dfrac1s$};
+    \node[sum] (d) at (5.85,-1.25) {}; \node[blk] (k) at (4.1,-1.25) {$D$};
+    \draw[sig] (1.2,0) node[left] {$P_m$} -- node[sgn, above, pos=0.8] {$+$} (a);
+    \draw[sig] (2.4,0.9) node[above] {$P$} -- node[sgn, right, pos=0.8] {$-$} (a);
+    \draw[sig] (a) -- (m); \draw[sig] (m) -- node[above, pos=0.25] {$\omega$} (i); \draw[sig] (i) -- ++(1.3,0) node[right] {$\theta$};
+    \node[dot] at (5.85,0) {}; \draw[sig] (5.85,0) -- node[sgn, right, pos=0.85] {$+$} (d);
+    \draw[sig] (7.05,-1.25) node[right] {$\omega_{ref}$} -- node[sgn, above, pos=0.75] {$-$} (d);
+    \draw[sig] (d) -- (k); \draw[sig] (k) -| node[sgn, right, pos=0.92] {$-$} (a);
+    \node[ttl] at (5,-2.05) {(b) Rotor};
+  \end{scope}
+  \begin{scope}[yshift=-6.7cm]
+    \node[sum] (a) at (0,0) {}; \node[blk] (w) at (1.6,0) {$\dfrac{sT_w}{1+sT_w}$}; \node[blk] (l) at (3.75,0) {$\dfrac{1+sT_1}{1+sT_2}$};
+    \node[blk] (k) at (5.6,0) {$K_{pss}$}; \node[lim] (s) at (7.05,0) {}; \sat{s}{$V_{smax}$}{$-V_{smax}$}
+    \draw[sig] (-1.0,0) node[left] {$\omega$} -- node[sgn, above, pos=0.75] {$+$} (a);
+    \draw[sig] (0,0.9) node[above] {$\omega_0$} -- node[sgn, right, pos=0.8] {$-$} (a);
+    \draw[sig] (a) -- (w); \draw[sig] (w) -- node[above] {$y_w$} (l); \draw[sig] (l) -- (k); \draw[sig] (k) -- (s);
+    \node[sum] (b) at (0,-1.8) {}; \node[blk] (ka) at (3.75,-1.8) {$\dfrac{K_a}{1+sT_a}$}; \node[sum] (c) at (5.6,-1.8) {};
+    \node[lim] (e) at (7.45,-1.8) {}; \sat{e}{$E_{fd,max}$}{$E_{fd,min}$} \node[blk] (rf) at (9.4,-1.8) {$\dfrac{R_{fd}}{X_{ad}}$};
+    \draw[sig] (s) -- node[above, pos=0.6] {$v_{pss}$} (8.6,0) |- (4.0,-0.9) -- (0,-0.9) -- node[sgn, right, pos=0.6] {$+$} (b);
+    \draw[sig] (-1.0,-1.8) node[left] {$V_{d,ref}$} -- node[sgn, above, pos=0.75] {$+$} (b);
+    \draw[sig] (0,-2.75) node[below] {$|\bm v|+K_qQ$} -- node[sgn, right, pos=0.8] {$-$} (b);
+    \draw[sig] (b) -- (ka); \draw[sig] (ka) -- node[above] {$v_r$} node[sgn, below, pos=0.85] {$+$} (c);
+    \draw[sig] (5.6,-2.75) node[below] {$V_{f0}$} -- node[sgn, right, pos=0.8] {$+$} (c);
+    \draw[sig] (c) -- (e); \draw[sig] (e) -- (rf); \draw[sig] (rf) -- ++(1.3,0) node[right] {$e_{fd}$};
+    \node[ttl] at (5,-3.55) {(c) Power system stabilizer (top) and voltage regulator (bottom)};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

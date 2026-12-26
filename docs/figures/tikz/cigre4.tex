@@ -1,0 +1,18 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% CIGRE4: systems/CIGRE4_NL__GFM_A_C_LC__GFL_C_F_L.cir. C9 is the capacitor inside the GFM.
+\begin{circuitikz}
+  \draw (0,0) node[ground] {} to[sV, l={$A_{ref}(t)$}] (0,1.6) -- (0.8,1.6);
+  \draw[bus] (0.8,1.25) -- (0.8,1.95); \node[above, font=\scriptsize] at (0.8,1.95) {inf};
+  \draw (0.8,1.6) to[R, l={$R_{up}$}] (2.2,1.6) to[L, l={$L_{up}$}] (3.8,1.6);
+  \draw[bus] (3.8,-1.05) -- (3.8,3.55); \node[above, font=\scriptsize] at (3.8,3.55) {8};
+  \draw (3.8,1.6) -- (4.4,1.6) to[C, l={$C_8$}] (4.4,0.55) node[ground] {};
+  \foreach \y/\n/\a/\col/\lab/\c in {3.2/9/89/gfm/{GFM\_A\_C\_LC\\5 MVA}/, -0.7/7/78/gfl/{GFL\_C\_F\_L\\1.5 MVA}/1} {
+    \draw (3.8,\y) to[R, l={$R_{\a}$}] (5.4,\y) to[L, l={$L_{\a}$}] (7.0,\y) -- (7.7,\y);
+    \draw[bus] (7.0,\y-0.35) -- (7.0,\y+0.35); \node[above, font=\scriptsize] at (7.0,\y+0.35) {\n};
+    \draw[\col, line width=0.6pt] (7.7,\y-0.24) rectangle (8.18,\y+0.24) (7.7,\y-0.24) -- (8.18,\y+0.24);
+    \node[right, font=\scriptsize, text=\col, align=left] at (8.2,\y) {\lab};
+    \draw (7.3,\y) to[C, l_={$C_{\n}$}] (7.3,\y-1.05) node[ground] {};}
+\end{circuitikz}
+\end{document}

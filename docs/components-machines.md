@@ -12,6 +12,22 @@ Notation, units and port conventions are on the [component library page](#cmp-co
 
 Eighth-order machine: stator and rotor flux linkages in the rotor $dq$ frame (one d-axis damper, one field winding, one q-axis damper), a first-order AVR with reactive droop, and a speed governor lumped with the damping.
 
+:::{figure} ./figures/sg-circuit.svg
+:label: fig-sg-circuit
+:alt: d- and q-axis equivalent circuits of the synchronous generator
+:width: 85%
+
+Equivalent circuits of the SG in the rotor frame: (a) $d$ axis, (b) $q$ axis (per unit, normalized time).
+:::
+
+:::{figure} ./figures/sg-control.svg
+:label: fig-sg-control
+:alt: Block diagram of the SG controls
+:width: 85%
+
+Swing equation, governor droop and voltage regulator of the SG.
+:::
+
 ### States and references
 
 :::{list-table}
@@ -166,6 +182,14 @@ $v_r$ and $\omega$ stay differential; every flux is algebraic. The damper curren
 ## SG\_TG\_PSS — synchronous generator with governor, turbine and PSS
 
 `components/sg_tg_pss.py`. The machine, the AVR, the per-unit conventions and the power flow are those of [SG](#cmp-SG). The instantaneous governor `Kg` of SG is replaced by a governor, a valve and a turbine, and a PSS is added to the AVR. It is the example device of the RfG compliance tests (`systems/RFG_NL__SG_TG_PSS.cir`).
+
+:::{figure} ./figures/sg-tg-pss-control.svg
+:label: fig-sg-tg-pss-control
+:alt: Block diagram of governor, turbine, PSS and AVR
+:width: 100%
+
+Governor, turbine, PSS and AVR of SG\_TG\_PSS. The machine is that of the SG.
+:::
 
 | Parameter | Default | Meaning |
 |---|---|---|

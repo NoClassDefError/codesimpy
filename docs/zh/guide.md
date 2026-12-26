@@ -11,6 +11,7 @@ title: 建模指南
 - [网表参考](./guide-netlist-reference.md)：全部卡、表达式和扩展语法。
 - [用 Python 类编写系统](./guide-python.md)：适合由代码生成或扩展的系统。
 - [运行与故障排查](./guide-run.md)：在 VS Code 或 Python 中运行，以及常见错误。
+- [合规性测试](./guide-compliance.md)：按 IEEE 1547.1、IEEE 2800.2 或 RfG 测试设备。
 
 (guide-overview)=
 ## 概述

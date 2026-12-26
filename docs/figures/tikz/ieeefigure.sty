@@ -1,0 +1,45 @@
+% Common style of the documentation figures: IEEE paper style (Times, thin black lines, bold vectors).
+\usepackage{newtxtext,newtxmath,amsmath,bm}
+\usepackage{tikz}
+\usepackage[american]{circuitikz}
+\usetikzlibrary{arrows.meta,patterns,calc}
+\colorlet{gfm}{red}
+\colorlet{gfl}{blue!70!black}
+\ctikzset{bipoles/length=0.72cm, resistors/scale=0.75, inductors/scale=0.8, capacitors/scale=0.65,
+  sources/scale=0.95, csources/scale=0.95, inductors/coils=4, bipoles/thickness=1, monopoles/ground/width=0.28}
+\tikzset{
+  every picture/.style={line width=0.5pt, font=\footnotesize},
+  sig/.style={-{Latex[length=4pt,width=3.2pt]}},
+  blk/.style={draw, fill=white, minimum height=0.68cm, minimum width=0.8cm, inner sep=2.5pt, align=center},
+  sum/.style={draw, circle, fill=white, minimum size=0.3cm, inner sep=0pt},
+  dot/.style={circle, fill, minimum size=2.4pt, inner sep=0pt},
+  port/.style={circle, draw, fill=white, minimum size=3pt, inner sep=0pt},
+  sgn/.style={font=\scriptsize, inner sep=1.2pt},
+  ttl/.style={font=\footnotesize},
+  bus/.style={line width=1.8pt},
+  ln/.style={line width=0.6pt},
+  load/.style={-{Latex[length=3.5pt]}, line width=0.6pt},
+  km/.style={font=\scriptsize, inner sep=1.5pt},
+  % saturation block: \node[lim] (name) at (x,y) {}; \sat{name}{upper limit}{lower limit}
+  lim/.style={draw, fill=white, minimum height=0.68cm, minimum width=0.8cm, inner sep=0pt}}
+\newcommand{\sat}[3]{%
+  \draw[line width=0.3pt] ($(#1.center)+(-0.32,0)$) -- ($(#1.center)+(0.32,0)$) ($(#1.center)+(0,-0.27)$) -- ($(#1.center)+(0,0.27)$);
+  \draw[line width=0.8pt] ($(#1.center)+(-0.32,-0.19)$) -- ($(#1.center)+(-0.15,-0.19)$) -- ($(#1.center)+(0.15,0.19)$) -- ($(#1.center)+(0.32,0.19)$);
+  \node[font=\scriptsize, above right, inner sep=1pt] at ($(#1.north)+(-0.1,0)$) {#2};
+  \node[font=\scriptsize, below left, inner sep=1pt] at ($(#1.south)+(0.1,0)$) {#3};}
+% averaged converter bridge, 0.9 x 0.9 cm, centred at (x,y): \bridge{name}{x}{y}
+\newcommand{\bridge}[3]{%
+  \node[draw, minimum size=0.9cm, inner sep=0pt] (#1) at (#2,#3) {};
+  \draw (#1.south west) -- (#1.north east);
+  \draw ($(#1.north west)+(0.12,-0.2)$) -- ++(0.26,0) ($(#1.north west)+(0.12,-0.28)$) -- ++(0.26,0);
+  \draw ($(#1.south east)+(-0.4,0.22)$) sin ++(0.07,0.08) cos ++(0.07,-0.08) sin ++(0.07,-0.08) cos ++(0.07,0.08);
+  \draw ($(#1.west)+(-0.35,0.25)$) -- ($(#1.west)+(0,0.25)$) ($(#1.west)+(-0.35,-0.25)$) -- ($(#1.west)+(0,-0.25)$);}
+% network figures: converter, synchronous generator and load below a bus at (x,y)
+\def\cconv#1#2#3#4{\draw[ln, #3] (#1,#2) -- (#1,#2-0.3);
+  \draw[#3, line width=0.6pt] (#1-0.24,#2-0.3) rectangle (#1+0.24,#2-0.78) (#1-0.24,#2-0.78) -- (#1+0.24,#2-0.3);
+  \node[font=\scriptsize, text=#3, align=center, anchor=north, inner sep=0.5pt] at (#1,#2-0.84) {#4};}
+\def\csg#1#2#3{\draw[ln] (#1,#2) -- (#1,#2-0.3);
+  \draw[line width=0.6pt] (#1,#2-0.54) circle (0.16cm) node[font=\tiny] {$\sim$};
+  \node[font=\scriptsize, align=center, anchor=north, inner sep=0.5pt] at (#1,#2-0.84) {#3};}
+\def\cload#1#2#3{\draw[load] (#1,#2) -- ++(0,-0.42) node[font=\tiny, anchor=north, inner sep=0.8pt] {#3};}
+\def\csw#1#2{\draw[ln] (#1,#2) -- ++(0.3,-0.3);}

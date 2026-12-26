@@ -1,0 +1,36 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% Circuit and control of components/gfm_a_c_l.py; all control signals in the device dq frame.
+\begin{circuitikz}
+  \bridge{br}{1.6}{0}
+  \draw (br.east) -- (2.5,0) to[L, l={$L_f$}] (4.0,0) to[short, i={$\bm i$}] (4.9,0) node[dot] {} coordinate (c) to[R, l={$R_g$}] (6.2,0) to[L, l={$L_g$}] (7.6,0) -- (8.0,0) node[port] {} node[right] {to the bus ($\bm v_g$)};
+  \node[above] at (2.4,0) {$\bm v_{br}$}; \node[above] at (c) {$\bm v_{pcc}$};
+  \draw[bus] (7.7,-0.35) -- (7.7,0.35);
+  \draw[dashed, line width=0.4pt] (0.75,-0.65) rectangle (7.45,0.75);
+  \node[ttl] at (5.2,-1.05) {(a) Circuit; the dashed box is the device};
+  \begin{scope}[yshift=-2.7cm]
+    \node[sum] (a) at (0,0) {}; \node[blk] (kp) at (1.6,0) {$\dfrac{K_p}{s}$};
+    \node[blk] (e) at (3.9,0) {$V_{ref}\begin{bmatrix}\cos\delta\\ \sin\delta\end{bmatrix}$};
+    \draw[sig] (-1.0,0) node[left] {$P_{ref}$} -- node[sgn, above, pos=0.75] {$+$} (a);
+    \draw[sig] (0,0.75) node[above] {$\bm v_{pcc}\!\cdot\bm i$} -- node[sgn, right, pos=0.75] {$-$} (a);
+    \draw[sig] (a) -- (kp); \draw[sig] (kp) -- node[above] {$\delta$} (e); \draw[sig] (e) -- ++(1.6,0) node[right] {$\bm E$};
+    \node[blk] (f) at (9.0,0) {$\dfrac1s$}; \draw[sig] (7.9,0) node[left] {$\omega_{ref}$} -- (f); \draw[sig] (f) -- ++(1.0,0) node[right] {$\theta$};
+    \node[ttl] at (2.4,-0.9) {(b) Active power control}; \node[ttl] at (9.0,-0.9) {(c) Frame angle};
+    \begin{scope}[yshift=-2.75cm]
+      \node[sum] (a) at (0,0) {}; \node[blk] (y) at (1.95,0) {$\bigl[(R_v{+}sL_v)\bm I{+}\omega L_v\bm J\bigr]^{-1}$};
+      \node[lim] (l) at (4.75,0) {}; \sat{l}{$I_{max}$}{}
+      \node[sum] (b) at (6.2,0) {}; \node[blk] (pi) at (7.85,0) {$K_{p,cc}{+}\dfrac{K_{i,cc}}{s}$}; \node[sum] (c) at (9.75,0) {};
+      \draw[sig] (-1.0,0) node[left] {$\bm E$} -- node[sgn, above, pos=0.75] {$+$} (a);
+      \draw[sig] (0,-0.95) node[below] {$\bm v_{pcc}$} -- node[sgn, right, pos=0.8] {$-$} (a);
+      \draw[sig] (a) -- (y); \draw[sig] (y) -- node[above] {$\bm i_{ref}$} (l); \draw[sig] (l) -- node[sgn, above, pos=0.7] {$+$} (b);
+      \draw[sig] (6.2,-0.95) node[below] {$\bm i$} -- node[sgn, right, pos=0.8] {$-$} (b);
+      \draw[sig] (b) -- node[above, pos=0.45] {$\bm\varepsilon$} (pi); \draw[sig] (pi) -- node[sgn, above, pos=0.75] {$+$} (c);
+      \draw[sig] (9.75,0.95) node[above] {$\frac12\bm v_{pcc}$} -- node[sgn, right, pos=0.8] {$+$} (c);
+      \draw[sig] (9.75,-0.95) node[below] {$\omega L_f\bm J\bm i$} -- node[sgn, right, pos=0.8] {$+$} (c);
+      \draw[sig] (c) -- ++(1.1,0) node[right] {$\bm v_{br}$};
+      \node[ttl] at (5.0,-1.85) {(d) Virtual admittance, circular current limiter and current control};
+    \end{scope}
+  \end{scope}
+\end{circuitikz}
+\end{document}

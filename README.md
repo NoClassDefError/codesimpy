@@ -27,7 +27,7 @@ In CodeSim, the whole model is text. A device is a short Python class that state
 - Auto convert EMT model into RMS model for time-domain simulations.
 - Symbolic small-signal analysis, eigenvalues, dominant states, and participation factors.
 - Converter-interaction analysis for identifying the critical feedback loop.
-- Compliance tests of a device against IEEE 1547.1, IEEE 2800.2 and the EU grid code RfG, set up in the netlist.
+- [Compliance tests](docs/guide-compliance.md) of a device against IEEE 1547.1, IEEE 2800.2 and the EU grid code RfG, set up in the netlist.
 - EMT results [checked against Simscape Electrical](docs/validation.md).
 - Well-designed UI for tuning parameters, developing new models, thanks to VS Code platform; or work purely in code through the Python API.
 - Open source, light-weight and fast startup.
@@ -68,13 +68,11 @@ Settings and all commands are described in the [extension README](https://github
 
 ### Option B: without the VS Code extension
 
-1. **Install the package**, preferably in a virtual environment:
+1. **Install the package**:
 
    ```powershell
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1        # Linux/macOS: source .venv/bin/activate
-   python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
-   python -m pip install matplotlib   # only for the figure below
+   pip install git+https://github.com/NoClassDefError/codesimpy.git
+   pip install matplotlib   # only for the figure below
    ```
 
 2. **Run a built-in system.** Save this as `first_run.py`:
@@ -111,8 +109,8 @@ Settings and all commands are described in the [extension README](https://github
 To update, uninstall the package and install it again:
 
 ```powershell
-python -m pip uninstall codesimpy
-python -m pip install git+https://github.com/NoClassDefError/codesimpy.git
+pip uninstall codesimpy
+pip install git+https://github.com/NoClassDefError/codesimpy.git
 ```
 
 ## Included systems
@@ -161,7 +159,7 @@ codesimpy/
 
 ## Extending CodeSim
 
-See the [model-building guide](docs/guide.md). It explains step by step how to [write a component](docs/guide-component.md), how to write a system as a [SPICE netlist](docs/guide-netlist.md) or as a [Python class](docs/guide-python.md), and how to [run it](docs/guide-run.md).
+See the [model-building guide](docs/guide.md). It explains step by step how to [write a component](docs/guide-component.md), how to write a system as a [SPICE netlist](docs/guide-netlist.md) or as a [Python class](docs/guide-python.md), how to [run it](docs/guide-run.md), and how to run [compliance tests](docs/guide-compliance.md).
 
 ## Current limitations and Roadmap
 

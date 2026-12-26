@@ -1,0 +1,17 @@
+\documentclass[border=4pt]{standalone}
+\usepackage{ieeefigure}
+\begin{document}
+% The single-unit systems: one unit at the PCC behind the grid branch Rg + jLg to an infinite bus.
+\newcommand{\smib}[5]{% y, unit, colour, capacitor label, grid data
+  \draw (1.9,#1) -- (4.0,#1) to[R, l={$R_g$}] (5.4,#1) to[L, l={$L_g$}] (7.0,#1) -- (7.7,#1) to[sV, l={$A_{ref}(t)$}] (7.7,#1-1.25) node[ground] {};
+  \draw[bus] (2.7,#1-0.35) -- (2.7,#1+0.35) (7.0,#1-0.35) -- (7.0,#1+0.35);
+  \node[above, font=\scriptsize] at (2.7,#1+0.35) {PCC}; \node[above, font=\scriptsize] at (7.0,#1+0.35) {infinite bus};
+  \draw (3.3,#1) to[C, l={#4}] (3.3,#1-1.15) node[ground] {}; \node[font=\scriptsize] at (5.4,#1-0.55) {#5};
+  \node[left, font=\scriptsize, text=#3, align=right] at (1.35,#1) {#2};}
+\newcommand{\cv}[2]{\draw[#2, line width=0.6pt] (1.42,#1-0.24) rectangle (1.9,#1+0.24) (1.42,#1-0.24) -- (1.9,#1+0.24);}
+\newcommand{\sg}[1]{\draw[line width=0.6pt] (1.66,#1) circle (0.24) node[font=\scriptsize] {$\sim$};}
+\begin{circuitikz}
+  \smib{0}{SG or\\SG\_TG\_PSS}{black}{$C$}{} \sg{0} \node[ttl] at (4.4,-1.75) {(a) Synchronous generator};
+  \smib{-3.3}{GFM or GFL}{black}{$C_f$}{} \cv{-3.3}{black} \node[ttl] at (4.4,-5.05) {(b) Converter};
+\end{circuitikz}
+\end{document}

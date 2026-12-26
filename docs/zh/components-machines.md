@@ -12,6 +12,22 @@ label: cmp-machines
 
 八阶电机模型：转子 $dq$ 坐标系中的定子和转子磁链（一个 d 轴阻尼绕组、一个励磁绕组、一个 q 轴阻尼绕组）、带无功下垂的一阶 AVR，以及与阻尼合并的调速器。
 
+:::{figure} ../figures/sg-circuit.svg
+:label: fig-sg-circuit
+:alt: 同步发电机 d、q 轴等效电路
+:width: 85%
+
+SG 在转子坐标系下的等效电路：(a) $d$ 轴，(b) $q$ 轴（标幺值，归一化时间）。
+:::
+
+:::{figure} ../figures/sg-control.svg
+:label: fig-sg-control
+:alt: SG 控制框图
+:width: 85%
+
+SG 的摇摆方程、调速下垂和电压调节器。
+:::
+
 ### 状态与参考值
 
 :::{list-table}
@@ -166,6 +182,14 @@ $v_r$ 和 $\omega$ 保持为微分状态，所有磁链均为代数量。此时�
 ## SG\_TG\_PSS：带调速器、汽轮机和 PSS 的同步发电机
 
 `components/sg_tg_pss.py`。电机、AVR、标幺约定和潮流均与 [SG](#cmp-SG) 相同。SG 的瞬时调速器 `Kg` 替换为调速器、阀门和汽轮机，并在 AVR 中加入 PSS。它是 RfG 合规性测试的示例设备（`systems/RFG_NL__SG_TG_PSS.cir`）。
+
+:::{figure} ../figures/sg-tg-pss-control.svg
+:label: fig-sg-tg-pss-control
+:alt: 调速器、汽轮机、PSS 和 AVR 框图
+:width: 100%
+
+SG\_TG\_PSS 的调速器、汽轮机、PSS 和 AVR。电机部分与 SG 相同。
+:::
 
 | 参数 | 默认值 | 含义 |
 |---|---|---|

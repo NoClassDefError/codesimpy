@@ -20,6 +20,14 @@ so $K_p$ is a P–f droop gain (frequency deviation $\dot\delta$ per unit power 
 
 Virtual-admittance GFM: the EMF drives a virtual $R_v+jL_v$ branch whose current is the reference of an inner PI current loop on the filter inductor $L_f$; the reference is limited to a circle of radius $I_{max}$. The terminal capacitor $C$ is part of the device, so the output is its voltage. The angle control is held while the capacitor voltage is outside $V_{th}..V_{hi}$ (ride-through): during a dip the limiter keeps the current at $I_{max}$ and $P_{ref}$ cannot be delivered, and with the angle held $\delta$ does not run away. $V_{th}=0$ with a large $V_{hi}$ switches the hold off (the CIGRE fault-clearing systems do so).
 
+:::{figure} ./figures/gfm-a-c-lc.svg
+:label: fig-gfm-a-c-lc
+:alt: Circuit and block diagram of GFM_A_C_LC
+:width: 100%
+
+Circuit and control of GFM\_A\_C\_LC.
+:::
+
 ### States, references, parameters
 
 :::{list-table}
@@ -125,6 +133,14 @@ Initial state: $\bm v_C=[V,0]^\top$, $\bm i_{ref}=\bm i_L$, $\bm x_{cc}=(1-K)\,\
 
 GFM\_A\_C\_LC without the terminal capacitor. Without a capacitor the converter cannot be a voltage port, so the grid branch $R_g+jL_g$ between the converter and the port bus is embedded in the device: the filter and grid currents are the same current $\bm i$, the grid inductor is eliminated exactly, and the converter-side PCC voltage is reconstructed.
 
+:::{figure} ./figures/gfm-a-c-l.svg
+:label: fig-gfm-a-c-l
+:alt: Circuit and block diagram of GFM_A_C_L
+:width: 100%
+
+Circuit and control of GFM\_A\_C\_L.
+:::
+
 :::{list-table}
 :header-rows: 1
 
@@ -204,6 +220,14 @@ Note that $P_{ref}$ is the power at the converter side of the embedded branch, n
 *Current port* · `components/gfm_d_l_l.py`
 
 Direct GFM: the EMF $\bm E=V_{ref}\,\bm e(\delta)$ sits directly behind $R_f+jL_f$, with no inner loops. Above $I_{th}$ a linear adaptive virtual impedance $Z_{VI}=k_{VI}\max(0,|\bm i_M|-I_{th})\,e^{j\theta_{VI}}$ limits the current. There is no terminal capacitor (current port); an optional grid branch $R_g+jL_g$ is embedded, so filter and line carry the same current $\bm i_M$. With `Freeze` = 1 the angle control is held while the converter voltage $|\bm v_M|$ is outside $V_{th}..V_{hi}$, so the hold ends when the voltage recovers.
+
+:::{figure} ./figures/gfm-d-l-l.svg
+:label: fig-gfm-d-l-l
+:alt: Circuit and block diagram of GFM_D_L_L
+:width: 100%
+
+Circuit and control of GFM\_D\_L\_L.
+:::
 
 ### States, references, parameters
 

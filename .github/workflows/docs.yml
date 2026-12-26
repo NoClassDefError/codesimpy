@@ -40,12 +40,15 @@ jobs:
         env:
           # The site is served from https://<user>.github.io/<repository>/
           BASE_URL: /${{ github.event.repository.name }}
-          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           jupyter book build --html
           cd zh
           BASE_URL="$BASE_URL/zh" jupyter book build --html
           cp -r _build/html ../_build/html/zh
+          cd ..
+          for entry in _build/html/_assets/entry.client-*.js _build/html/zh/_assets/entry.client-*.js; do
+            cat language-switch.js >> "$entry"
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html

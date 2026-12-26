@@ -12,6 +12,14 @@ Notation, units and port conventions are on the [component library page](#cmp-co
 
 The only grid-following converter in the library. It is fed directly with current references (no outer power or voltage loop) and has a PLL, an inner current PI, FRT/LVRT reactive-current priority and a filter inductor. A terminal capacitor, if needed, is a separate [Capacitor](#cmp-Capacitor) at the same bus. An optional grid impedance $R_g+jL_g$ can be embedded so the device can sit directly on an infinite bus. Everything is written in the PLL frame: $\theta$ is the PLL angle.
 
+:::{figure} ./figures/gfl-c-f-l.svg
+:label: fig-gfl-c-f-l
+:alt: Circuit and block diagram of GFL_C_F_L
+:width: 100%
+
+Circuit and control of GFL\_C\_F\_L.
+:::
+
 ### States, references, parameters
 
 :::{list-table}

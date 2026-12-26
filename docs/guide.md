@@ -11,6 +11,7 @@ How a device model (`Device`) and a study (a SPICE netlist, `.cir`) are written,
 - [Netlist reference](./guide-netlist-reference.md): every card, expression and extension.
 - [Write a system as a Python class](./guide-python.md): for systems generated or extended by code.
 - [Run and troubleshoot](./guide-run.md): in VS Code or from Python, and common errors.
+- [Compliance tests](./guide-compliance.md): test a device against IEEE 1547.1, IEEE 2800.2 or RfG.
 
 (guide-overview)=
 ## Overview

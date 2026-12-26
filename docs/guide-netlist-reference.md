@@ -32,10 +32,10 @@ label: guide-n-reference
   - The state-triggered event, detected at the first crossing after `FROM`.
 * - `.probe tran name=par('expr') ...`
   - Extra output signals, shown in the frontend.
-* - `.compliance standard eut=Xname terminal=node category=I|II|III [key=value ...]`
-  - Compliance type tests (IEEE 1547.1-2020): the device under test, its terminal and ratings and the test-source strengths. Run from the *Compliance* tab of the signals panel; see `COMPLIANCE_PLAN.md` and the examples `IEEE1547_NL__GFM_A_C_LC`, `IEEE1547_NL__GFM_D_L_L`, `IEEE1547_NL__GFL_C_F_L`.
+* - `.compliance standard eut=Xname terminal=node [key=value ...]`
+  - Compliance tests of a device: the standard (`ieee1547.1`, `ieee2800.2`, `rfg`), the device under test, its terminal and ratings and the test source. See [Compliance tests](./guide-compliance.md).
 * - `.ctest test [key=value ...]`
-  - One compliance test (`lvrt`, `hvrt`, `pcrt`, `lfrt`, `hfrt`, `rocof`, `limitp`, `pf`, `voltvar`, `voltvar_vref`, `wattvar`, `q`, `voltwatt`, `freqwatt_over`, `freqwatt_under`); without `.ctest` cards every test runs.
+  - One compliance test; without `.ctest` cards every test of the standard runs. See the [list of tests](#guide-ct-tests).
 :::
 
 In `.meas` and `.probe` expressions: `V(n)` (α-axis instantaneous), `V(n1,n2)`, `VM(n)`, `VM(n1,n2)`, `VP(n)` (rad, relative to the reference bus), `I(Rname|Lname)`, `IM(...)`, device states `@xname[state]` and `time`.

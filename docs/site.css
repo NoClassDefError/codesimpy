@@ -1,0 +1,4 @@
+/* The links of navbar.md in the top bar: also shown below 1280 px, where the theme moves them
+   into the menu. Phones keep the menu. */
+.myst-navbar-end p { display: flex; gap: 1.25rem; margin: 0; white-space: nowrap; }
+@media (min-width: 700px) { .myst-navbar-end.hidden { display: flex; } }
