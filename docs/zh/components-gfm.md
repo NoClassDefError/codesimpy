@@ -180,18 +180,22 @@ GFM\_A\_C\_L 的电路与控制。
   - `Imax, Kp, Kp_cc, Ki_cc`
   - 1.5, 0.05, 20, 5
   - 同 GFM\_A\_C\_LC
+* - $K$
+  - `K`
+  - 0.5
+  - 电流环的电压前馈增益
 :::
 
 ### 方程
 
-端口电压为 $\bm v_g=\bm R(\theta)^{\top}\bm v_{\alpha\beta}$ ，桥臂电压规律与 GFM\_A\_C\_LC 相同（PCC 电压前馈 $\tfrac12$ ），且 $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$ ：
+端口电压为 $\bm v_g=\bm R(\theta)^{\top}\bm v_{\alpha\beta}$ ，桥臂电压规律与 GFM\_A\_C\_LC 相同（前馈 PCC 电压的 $K$ 倍），且 $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$ ：
 
 $$
 \begin{aligned}
             \bm d &= \bm v_g+R_g\,\bm i+\omega L_g\bm J\,\bm i\\
             \bm\varepsilon &= \operatorname{sat}_{I_{max}}(\bm i_{ref})-\bm i\\
             \bm u_{cc} &= K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}\\
-            \left(L_f+\tfrac12L_g\right)\dot{\bm i} &= \bm u_{cc}-\tfrac12\bm d\\
+            \left(L_f+(1-K)L_g\right)\dot{\bm i} &= \bm u_{cc}-(1-K)\,\bm d\\
             \bm v_{pcc} &= \bm d+L_g\,\dot{\bm i}\\
             \dot{\bm x}_{cc} &= \bm\varepsilon\\
             L_v\,\dot{\bm i}_{ref} &= \bm E-\bm v_{pcc}-R_v\,\bm i_{ref}-\omega L_v\bm J\,\bm i_{ref}\\
@@ -201,7 +205,7 @@ $$
           \end{aligned}
 $$
 
-（由 $L_f\dot{\bm i}=-\tfrac12\bm v_{pcc}+\bm u_{cc}$ 和 $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$ 得到。）
+（由 $L_f\dot{\bm i}=-(1-K)\,\bm v_{pcc}+\bm u_{cc}$ 和 $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$ 得到。）
 
 ### 潮流与初始化
 

@@ -180,18 +180,22 @@ Circuit and control of GFM\_A\_C\_L.
   - `Imax, Kp, Kp_cc, Ki_cc`
   - 1.5, 0.05, 20, 5
   - as GFM\_A\_C\_LC
+* - $K$
+  - `K`
+  - 0.5
+  - voltage feedforward gain of the current loop
 :::
 
 ### Equations
 
-With the port voltage $\bm v_g=\bm R(\theta)^{\top}\bm v_{\alpha\beta}$, the bridge law of GFM\_A\_C\_LC ($\tfrac12$ feed-forward of the PCC voltage) and $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$:
+With the port voltage $\bm v_g=\bm R(\theta)^{\top}\bm v_{\alpha\beta}$, the bridge law of GFM\_A\_C\_LC (feedforward of $K$ times the PCC voltage) and $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$:
 
 $$
 \begin{aligned}
             \bm d &= \bm v_g+R_g\,\bm i+\omega L_g\bm J\,\bm i\\
             \bm\varepsilon &= \operatorname{sat}_{I_{max}}(\bm i_{ref})-\bm i\\
             \bm u_{cc} &= K_{p,cc}\bm\varepsilon+K_{i,cc}\bm x_{cc}\\
-            \left(L_f+\tfrac12L_g\right)\dot{\bm i} &= \bm u_{cc}-\tfrac12\bm d\\
+            \left(L_f+(1-K)L_g\right)\dot{\bm i} &= \bm u_{cc}-(1-K)\,\bm d\\
             \bm v_{pcc} &= \bm d+L_g\,\dot{\bm i}\\
             \dot{\bm x}_{cc} &= \bm\varepsilon\\
             L_v\,\dot{\bm i}_{ref} &= \bm E-\bm v_{pcc}-R_v\,\bm i_{ref}-\omega L_v\bm J\,\bm i_{ref}\\
@@ -201,7 +205,7 @@ $$
           \end{aligned}
 $$
 
-(From $L_f\dot{\bm i}=-\tfrac12\bm v_{pcc}+\bm u_{cc}$ and $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$.)
+(From $L_f\dot{\bm i}=-(1-K)\,\bm v_{pcc}+\bm u_{cc}$ and $\bm v_{pcc}=\bm d+L_g\dot{\bm i}$.)
 
 ### Power flow and initialization
 

@@ -101,6 +101,6 @@ A bus takes at most one voltage-port device (a `C` counts as one) and any number
 
 <video src="figures/tutorial-reduction.mp4" poster="figures/tutorial-reduction-poster.png" controls playsinline width="100%"></video>
 
-Video: how the bus is removed, and when it is possible (1 min 12 s). English narration with Chinese subtitles.
+Video: how the bus is removed, and when it is possible (55 s). English narration with Chinese subtitles.
 
 Connected buses without a voltage device (with or without current devices) form a cluster. `RLGrid.localDAEreduction` writes the cluster as the DAE $\bm E\,\dot{\bm x}=\bm f(\bm x,\bm y)$, $\bm 0=\bm g(\bm x,\bm y)$: states $\bm x$ are the device states and the branch currents, $\bm y$ the bus voltages, $\bm g$ the KCL of the cluster buses. It differentiates the KCL combinations free of $\bm y$, solves the result for $\bm y$ and removes one branch current per such combination. The reduction is exact; it raises an error when the equations are not linear in $\bm y$ (for example `GFL_C_F_L`, whose PLL and LVRT depend nonlinearly on the terminal voltage: give its bus a `C`) or when a current device has no branch to a voltage source. Every reduced bus is reported with a warning (shown in VS Code when the system is compiled) listing the removed states.

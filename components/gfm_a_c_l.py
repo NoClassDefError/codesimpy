@@ -19,7 +19,7 @@ class GFM_A_C_L(Device):
             {
                 "Lf": 0.07, "Rv": 0.1, "Lv": 0.01,
                 "Imax": 1.5, "Kp": 0.05,
-                "Kp_cc": 20.0, "Ki_cc": 5.0,
+                "Kp_cc": 20.0, "Ki_cc": 5.0, "K": 0.5,
             },
             ("irefd", "irefq", "iLd", "iLq", "xccd", "xccq",
              "delta", "theta"),
@@ -52,8 +52,8 @@ class GFM_A_C_L(Device):
         controllerVoltage = (
             p("Kp_cc") * currentError + p("Ki_cc") * xcc
         )
-        # Converter voltage = controller output + half of the PCC voltage (feedforward).
-        dcurrent = (controllerVoltage - pccVoltage / 2) / p("Lf")
+        # Converter voltage = controller output + K times the PCC voltage (feedforward).
+        dcurrent = (controllerVoltage - (1 - p("K")) * pccVoltage) / p("Lf")
 
         internalVoltage = Vref * sp.Matrix([
             sp.cos(delta), sp.sin(delta),
@@ -98,7 +98,7 @@ class GFM_A_C_L(Device):
             + w * self.p["Lv"]["num"] * J @ current
         )
         delta = np.arctan2(internalVoltage[1], internalVoltage[0])
-        xcc = 0.5 * pccVoltage / self.p["Ki_cc"]["num"]
+        xcc = (1 - self.p["K"]["num"]) * pccVoltage / self.p["Ki_cc"]["num"]  # the PI supplies what the feedforward leaves out
         return np.r_[current, current, xcc, delta, theta]
 
     def calculateSignals(self, time_s, x, u, uref):

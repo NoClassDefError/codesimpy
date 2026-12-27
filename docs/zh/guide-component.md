@@ -49,10 +49,10 @@ label: guide-component
   - `Lf, Rv, Lv`
   - 参数
   - 滤波电感、虚拟阻抗
-* - $I_{max}, K_p, K_{pc}, K_{ic}$
-  - `Imax, Kp, Kp_cc, Ki_cc`
+* - $I_{max}, K_p, K_{pc}, K_{ic}, K$
+  - `Imax, Kp, Kp_cc, Ki_cc, K`
   - 参数
-  - 电流限值、下垂增益、电流 PI 增益
+  - 电流限值、下垂增益、电流 PI 增益、电压前馈增益
 :::
 
 控制结构（所有向量均在设备的 $dq$ 坐标系中）：
@@ -79,7 +79,7 @@ class GFM_A_C_L(Device):
             {
                 "Lf": 0.07, "Rv": 0.1, "Lv": 0.01,
                 "Imax": 1.5, "Kp": 0.05,
-                "Kp_cc": 20.0, "Ki_cc": 5.0,
+                "Kp_cc": 20.0, "Ki_cc": 5.0, "K": 0.5,
             },
             ("irefd", "irefq", "iLd", "iLq", "xccd", "xccq",
              "delta", "theta"),
@@ -152,7 +152,7 @@ limitedReference = p("Imax") * iref / denominator
 $$
 \begin{aligned}
 \bm v^{*} &= K\,\bm v_t+\omega L_f\bm J\,\bm i_L+\left(K_{pc}+\frac{K_{ic}}{s}\right)\left(\bm i_{ref}-\bm i_L\right)\\
-K &= 0.5
+K &= 0.5\quad\text{(default)}
 \end{aligned}
 $$
 
@@ -168,11 +168,11 @@ currentError = limitedReference - current
 controllerVoltage = (
     p("Kp_cc") * currentError + p("Ki_cc") * xcc
 )
-# Converter voltage = controller output + half of the PCC voltage (feedforward).
-dcurrent = (controllerVoltage - pccVoltage / 2) / p("Lf")
+# Converter voltage = controller output + K times the PCC voltage (feedforward).
+dcurrent = (controllerVoltage - (1 - p("K")) * pccVoltage) / p("Lf")
 ```
 
-这些方程对端口电压 $\bm v_t$ 是线性的，因此 RLGrid 才能精确消去没有电容的 PCC：计入电网支路后， $\bm v_t=\bm v_g+R_g\bm i+L_g\,d\bm i/d\tau$ ，而 $d\bm i/d\tau$ 与 $\bm v_t$ 成线性关系，由此得到等效电感 $L_f+L_g/2$ 。
+这些方程对端口电压 $\bm v_t$ 是线性的，因此 RLGrid 才能精确消去没有电容的 PCC：计入电网支路后， $\bm v_t=\bm v_g+R_g\bm i+L_g\,d\bm i/d\tau$ ，而 $d\bm i/d\tau$ 与 $\bm v_t$ 成线性关系，由此得到等效电感 $L_f+(1-K)L_g$ 。
 
 ### 3e. 下垂与虚拟导纳
 
@@ -328,12 +328,12 @@ def getPowerFlowEquations(self, V, theta, P, Q):
 
 $$
 \begin{aligned}
-\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{\bm v_t}{2K_{ic}}\\
+\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{(1-K)\,\bm v_t}{K_{ic}}\\
 \delta &= \angle\bm v_s, & \theta &= \theta_{bus}
 \end{aligned}
 $$
 
-（ $\bm x_{cc}$ 提供桥臂未前馈的那一半 $\bm v_t$ 。）
+（ $\bm x_{cc}$ 提供桥臂未前馈的部分 $(1-K)\,\bm v_t$ 。）
 
 ```{code} python
 :caption: initFromPowerFlow
@@ -346,7 +346,7 @@ def initFromPowerFlow(self, V, theta, P, Q):
         pccVoltage + self.p["Rv"]["num"] * current
         + w * self.p["Lv"]["num"] * J @ current
     )
-    xcc = 0.5 * pccVoltage / self.p["Ki_cc"]["num"]
+    xcc = (1 - self.p["K"]["num"]) * pccVoltage / self.p["Ki_cc"]["num"]  # the PI supplies what the feedforward leaves out
     delta = np.arctan2(internalVoltage[1], internalVoltage[0])
     return np.r_[current, current, xcc, delta, theta]
 ```
@@ -397,7 +397,7 @@ class GFM_A_C_L(Device):
             {
                 "Lf": 0.07, "Rv": 0.1, "Lv": 0.01,
                 "Imax": 1.5, "Kp": 0.05,
-                "Kp_cc": 20.0, "Ki_cc": 5.0,
+                "Kp_cc": 20.0, "Ki_cc": 5.0, "K": 0.5,
             },
             ("irefd", "irefq", "iLd", "iLq", "xccd", "xccq",
              "delta", "theta"),
@@ -433,8 +433,8 @@ class GFM_A_C_L(Device):
         controllerVoltage = (
             p("Kp_cc") * currentError + p("Ki_cc") * xcc
         )
-        # Converter voltage = controller output + half of the PCC voltage (feedforward).
-        dcurrent = (controllerVoltage - pccVoltage / 2) / p("Lf")
+        # Converter voltage = controller output + K times the PCC voltage (feedforward).
+        dcurrent = (controllerVoltage - (1 - p("K")) * pccVoltage) / p("Lf")
 
         internalVoltage = Vref * sp.Matrix([
             sp.cos(delta), sp.sin(delta),
@@ -479,7 +479,7 @@ class GFM_A_C_L(Device):
             + w * self.p["Lv"]["num"] * J @ current
         )
         delta = np.arctan2(internalVoltage[1], internalVoltage[0])
-        xcc = 0.5 * pccVoltage / self.p["Ki_cc"]["num"]
+        xcc = (1 - self.p["K"]["num"]) * pccVoltage / self.p["Ki_cc"]["num"]  # the PI supplies what the feedforward leaves out
         return np.r_[current, current, xcc, delta, theta]
 
     def calculateSignals(self, time_s, x, u, uref):

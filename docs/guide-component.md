@@ -49,10 +49,10 @@ Without a terminal capacitor the converter's terminal is an inductor, so it is a
   - `Lf, Rv, Lv`
   - parameters
   - filter inductor, virtual impedance
-* - $I_{max}, K_p, K_{pc}, K_{ic}$
-  - `Imax, Kp, Kp_cc, Ki_cc`
+* - $I_{max}, K_p, K_{pc}, K_{ic}, K$
+  - `Imax, Kp, Kp_cc, Ki_cc, K`
   - parameters
-  - current limit, droop gain, current-PI gains
+  - current limit, droop gain, current-PI gains, voltage feedforward gain
 :::
 
 The control structure (all vectors in the device $dq$ frame):
@@ -79,7 +79,7 @@ class GFM_A_C_L(Device):
             {
                 "Lf": 0.07, "Rv": 0.1, "Lv": 0.01,
                 "Imax": 1.5, "Kp": 0.05,
-                "Kp_cc": 20.0, "Ki_cc": 5.0,
+                "Kp_cc": 20.0, "Ki_cc": 5.0, "K": 0.5,
             },
             ("irefd", "irefq", "iLd", "iLq", "xccd", "xccq",
              "delta", "theta"),
@@ -152,7 +152,7 @@ The bridge voltage command feeds forward a part $K$ of the terminal voltage, dec
 $$
 \begin{aligned}
 \bm v^{*} &= K\,\bm v_t+\omega L_f\bm J\,\bm i_L+\left(K_{pc}+\frac{K_{ic}}{s}\right)\left(\bm i_{ref}-\bm i_L\right)\\
-K &= 0.5
+K &= 0.5\quad\text{(default)}
 \end{aligned}
 $$
 
@@ -168,11 +168,11 @@ currentError = limitedReference - current
 controllerVoltage = (
     p("Kp_cc") * currentError + p("Ki_cc") * xcc
 )
-# Converter voltage = controller output + half of the PCC voltage (feedforward).
-dcurrent = (controllerVoltage - pccVoltage / 2) / p("Lf")
+# Converter voltage = controller output + K times the PCC voltage (feedforward).
+dcurrent = (controllerVoltage - (1 - p("K")) * pccVoltage) / p("Lf")
 ```
 
-These equations are linear in the port voltage $\bm v_t$. That is what lets RLGrid remove a PCC without capacitor exactly: with the grid branch, $\bm v_t=\bm v_g+R_g\bm i+L_g\,d\bm i/d\tau$ and $d\bm i/d\tau$ depends linearly on $\bm v_t$, which gives the effective inductance $L_f+L_g/2$.
+These equations are linear in the port voltage $\bm v_t$. That is what lets RLGrid remove a PCC without capacitor exactly: with the grid branch, $\bm v_t=\bm v_g+R_g\bm i+L_g\,d\bm i/d\tau$ and $d\bm i/d\tau$ depends linearly on $\bm v_t$, which gives the effective inductance $L_f+(1-K)L_g$.
 
 ### 3e. Droop and virtual admittance
 
@@ -328,12 +328,12 @@ From the power-flow result, return a value for every state, in state order. The 
 
 $$
 \begin{aligned}
-\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{\bm v_t}{2K_{ic}}\\
+\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{(1-K)\,\bm v_t}{K_{ic}}\\
 \delta &= \angle\bm v_s, & \theta &= \theta_{bus}
 \end{aligned}
 $$
 
-($\bm x_{cc}$ supplies the half of $\bm v_t$ that the bridge does not feed forward.)
+($\bm x_{cc}$ supplies the part $(1-K)\,\bm v_t$ that the bridge does not feed forward.)
 
 ```{code} python
 :caption: initFromPowerFlow
@@ -346,7 +346,7 @@ def initFromPowerFlow(self, V, theta, P, Q):
         pccVoltage + self.p["Rv"]["num"] * current
         + w * self.p["Lv"]["num"] * J @ current
     )
-    xcc = 0.5 * pccVoltage / self.p["Ki_cc"]["num"]
+    xcc = (1 - self.p["K"]["num"]) * pccVoltage / self.p["Ki_cc"]["num"]  # the PI supplies what the feedforward leaves out
     delta = np.arctan2(internalVoltage[1], internalVoltage[0])
     return np.r_[current, current, xcc, delta, theta]
 ```
@@ -397,7 +397,7 @@ class GFM_A_C_L(Device):
             {
                 "Lf": 0.07, "Rv": 0.1, "Lv": 0.01,
                 "Imax": 1.5, "Kp": 0.05,
-                "Kp_cc": 20.0, "Ki_cc": 5.0,
+                "Kp_cc": 20.0, "Ki_cc": 5.0, "K": 0.5,
             },
             ("irefd", "irefq", "iLd", "iLq", "xccd", "xccq",
              "delta", "theta"),
@@ -433,8 +433,8 @@ class GFM_A_C_L(Device):
         controllerVoltage = (
             p("Kp_cc") * currentError + p("Ki_cc") * xcc
         )
-        # Converter voltage = controller output + half of the PCC voltage (feedforward).
-        dcurrent = (controllerVoltage - pccVoltage / 2) / p("Lf")
+        # Converter voltage = controller output + K times the PCC voltage (feedforward).
+        dcurrent = (controllerVoltage - (1 - p("K")) * pccVoltage) / p("Lf")
 
         internalVoltage = Vref * sp.Matrix([
             sp.cos(delta), sp.sin(delta),
@@ -479,7 +479,7 @@ class GFM_A_C_L(Device):
             + w * self.p["Lv"]["num"] * J @ current
         )
         delta = np.arctan2(internalVoltage[1], internalVoltage[0])
-        xcc = 0.5 * pccVoltage / self.p["Ki_cc"]["num"]
+        xcc = (1 - self.p["K"]["num"]) * pccVoltage / self.p["Ki_cc"]["num"]  # the PI supplies what the feedforward leaves out
         return np.r_[current, current, xcc, delta, theta]
 
     def calculateSignals(self, time_s, x, u, uref):
