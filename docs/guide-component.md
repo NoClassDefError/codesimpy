@@ -7,7 +7,7 @@ The example is `GFM_A_C_L` (`codesimpy/components/gfm_a_c_l.py`): a virtual-admi
 
 <video src="figures/tutorial-component.mp4" poster="figures/tutorial-component-poster.png" controls playsinline width="100%"></video>
 
-Video: design the converter, write its class and initialize it (3 min 55 s). English narration with Chinese subtitles.
+Video: design the converter, write its class and initialize it (4 min 41 s). English narration with Chinese and English subtitles.
 
 (guide-c-plan)=
 ## Step 1 — Plan the model
@@ -290,16 +290,69 @@ $\theta$ in each existing device:
 (guide-c-powerflow)=
 ## Step 5 — Power-flow equations
 
-Initialization first solves a power flow in the bus voltage $V$, the bus angle and the injected power $P, Q$. The device returns exactly two equations $=0$. In steady state $\bm i_L=[P,-Q]/V$ in a frame aligned with the bus voltage, so:
+Initialization first solves a power flow. A bus with one device has four unknowns: the voltage $V$, the angle $\theta$, and the injected powers $P$ and $Q$. The network gives two real equations per bus, so **each device must give exactly two more**:
 
 $$
 \begin{aligned}
-\bm v_t &= \begin{bmatrix}V\\0\end{bmatrix}\\
-\bm v_s &= \bm v_t+(R_v\bm I+\omega L_v\bm J)\,\bm i_L\\
-0 &= P_{ref}-\bm v_t\cdot\bm i_L\\
-0 &= |\bm v_s|^2-V_{ref}^2
+\text{network, bus } k:&\quad \sum_{\text{devices at }k}(P+jQ)=\bar V_k\,\Big(\sum_m Y_{km}\bar V_m\Big)^{*}\\
+\text{device}:&\quad F_1(V,\theta,P,Q)=0,\qquad F_2(V,\theta,P,Q)=0
 \end{aligned}
 $$
+
+with $\bar V=Ve^{j\theta}$.
+
+Which two depends on what the device holds in steady state:
+
+:::{list-table}
+:header-rows: 1
+
+* - Device
+  - $F_1=0$
+  - $F_2=0$
+  - Holds
+* - `Infbus`
+  - $V-A_{ref}$
+  - $\theta-\theta_0-\varphi_{ref}$
+  - voltage magnitude and angle
+* - `GFL_C_F_L`
+  - $P-V\,i_{d,ref}$
+  - $Q+V\,i_{q,ref}$
+  - $d$ and $q$ current
+* - `GFM_A_C_L`
+  - $P_{ref}-P$
+  - $|\bm v_s|^2-V_{ref}^2$
+  - power and internal voltage magnitude
+:::
+
+For `GFM_A_C_L`, the two equations are the full model with its derivatives set to zero. Take the $dq$ frame aligned with the bus voltage. The power $P+jQ=\bar v_t\,\bar i_L^{*}$ then gives the current:
+
+$$
+\bm v_t=\begin{bmatrix}V\\0\end{bmatrix},\qquad
+\bm i_L=\frac1V\begin{bmatrix}P\\-Q\end{bmatrix}
+$$
+
+In steady state the current error is zero, and with the limiter inactive $\bm i_u=\bm i_L$. The droop and the virtual admittance become:
+
+$$
+\begin{aligned}
+0=\dot\delta&=K_p(P_{ref}-\bm v_t\cdot\bm i_L)\\
+&\Rightarrow\; \bm v_t\cdot\bm i_L=P=P_{ref}\\[2mm]
+\bm 0=L_v\dot{\bm i}_u&=\bm v_s-\bm v_t-(R_v\bm I+\omega L_v\bm J)\,\bm i_u\\
+&\Rightarrow\; \bm v_s=\bm v_t+(R_v\bm I+\omega L_v\bm J)\,\bm i_L\\
+&\phantom{\Rightarrow\; \bm v_s}=\begin{bmatrix}V+\dfrac{R_vP+\omega L_vQ}{V}\\[2mm]\dfrac{\omega L_vP-R_vQ}{V}\end{bmatrix}
+\end{aligned}
+$$
+
+By definition $\bm v_s=V_{ref}[\cos\delta,\sin\delta]^\top$. The angle $\delta$ is not known yet, so only the magnitude is used, and the device returns:
+
+$$
+\begin{aligned}
+F_1 &= P_{ref}-P = 0\\
+F_2 &= v_{sd}^2+v_{sq}^2-V_{ref}^2 = 0
+\end{aligned}
+$$
+
+$\theta$ appears in neither: this device does not fix its bus angle, the network and the infinite bus do.
 
 ```{code} python
 :caption: getPowerFlowEquations
@@ -319,21 +372,55 @@ def getPowerFlowEquations(self, V, theta, P, Q):
     ]
 ```
 
-References appear as symbols (`self.uref`; their values are substituted at the initialization time) and parameters as numbers (`self.p[name]["num"]`).
+The method returns equations, not values: CodeSim calls it with symbols for $V,\theta,P,Q$ and solves the result together with the network. $V, P, Q$ are on the device base, and $P, Q$ are positive when injected into the bus. References appear as symbols (`self.uref`; their values are substituted at the initialization time) and parameters as numbers (`self.p[name]["num"]`).
+
+In the example of [the netlist guide](guide-netlist.md) the solution at the PCC is $V=1.050$, $\theta=27.5°$, $P=1$, $Q=0.245$.
 
 (guide-c-init)=
 ## Step 6 — Initial state
 
-From the power-flow result, return a value for every state, in state order. The guess needs to be on the right branch; the exact steady state is then solved from $f=0$.
+Now $V,\theta,P,Q$ are known numbers. Return a value for every state, in state order. Each one follows from a steady-state condition:
+
+:::{list-table}
+:header-rows: 1
+
+* - State
+  - Condition
+  - Value
+  - Example
+* - $\bm i_L$
+  - $P+jQ=\bar v_t\,\bar i_L^{*}$
+  - $[P,-Q]^\top/V$
+  - $0.952,\,-0.233$
+* - $\bm i_u$
+  - $\dot{\bm x}_{cc}=\bm i_{ref}-\bm i_L=0$, limiter inactive
+  - $\bm i_L$
+  - $0.952,\,-0.233$
+* - $\bm x_{cc}$
+  - $L_f\dot{\bm i}_L=K_{ic}\bm x_{cc}-(1-K)\,\bm v_t=0$
+  - $(1-K)\,\bm v_t/K_{ic}$
+  - $0.105,\,0$
+* - $\delta$
+  - $\dot{\bm i}_u=0$, which gives $\bm v_s$ as in step 5
+  - $\operatorname{atan2}(v_{sq},v_{sd})$
+  - $-0.0019$ rad
+* - $\theta$
+  - frame aligned with the bus voltage
+  - $\theta_{bus}$
+  - $0.480$ rad
+:::
 
 $$
-\begin{aligned}
-\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{(1-K)\,\bm v_t}{K_{ic}}\\
-\delta &= \angle\bm v_s, & \theta &= \theta_{bus}
-\end{aligned}
+\bm x_0=\Big[\;\underbrace{\tfrac{P}{V},\,-\tfrac{Q}{V}}_{\bm i_u},\;\underbrace{\tfrac{P}{V},\,-\tfrac{Q}{V}}_{\bm i_L},\;\underbrace{\tfrac{(1-K)V}{K_{ic}},\,0}_{\bm x_{cc}},\;\delta,\;\theta\;\Big]^\top
 $$
 
-($\bm x_{cc}$ supplies the part $(1-K)\,\bm v_t$ that the bridge does not feed forward.)
+Both methods use the same $\bm v_s$: step 5 its magnitude, to find the bus values; step 6 its angle, to get $\delta$.
+
+CodeSim then solves $f=0$ from this start, with $\theta$ held. The start only has to be on the right branch. For this device it is already exact: in the example the largest residual is $4\cdot10^{-14}$ before the solve.
+
+:::{note}
+Steps 5 and 6 assume that the current limiter is inactive in steady state. This holds in the example ($|\bm i_u|=0.98<I_{max}=1.5$). If the set-points need more current than $I_{max}$, these formulas do not describe the operating point.
+:::
 
 ```{code} python
 :caption: initFromPowerFlow

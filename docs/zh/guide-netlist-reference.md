@@ -101,6 +101,6 @@ CodeSim 不支持的卡会被 **跳过，并给出警告**，显示在 VS Code �
 
 <video src="../figures/tutorial-reduction.mp4" poster="../figures/tutorial-reduction-poster.png" controls playsinline width="100%"></video>
 
-视频：如何消去母线，以及需要满足的条件（55 秒）。英文讲解，中文字幕。
+视频：如何消去母线，以及需要满足的条件（58 秒）。英文讲解，中英双语字幕。
 
 相互连接且没有电压设备的母线（无论有无电流设备）组成一个簇。`RLGrid.localDAEreduction` 将该簇写成 DAE $\bm E\,\dot{\bm x}=\bm f(\bm x,\bm y)$ ， $\bm 0=\bm g(\bm x,\bm y)$ ：状态 $\bm x$ 是设备状态和支路电流， $\bm y$ 是母线电压， $\bm g$ 是簇内各母线的 KCL。它对不含 $\bm y$ 的 KCL 组合求导，由结果解出 $\bm y$ ，并为每个这样的组合消去一个支路电流。该化简是精确的；若方程对 $\bm y$ 不是线性的（例如 `GFL_C_F_L`，其 PLL 和 LVRT 非线性地依赖于端电压，此时应在其母线上加一个 `C`），或某个电流设备没有通向电压源的支路，则会报错。每条被化简的母线都会给出警告（系统编译时显示在 VS Code 中），并列出被消去的状态。

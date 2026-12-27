@@ -110,12 +110,14 @@ class Device(ABC):
         the port quantities ``u`` and ``g`` are in the stationary frame."""
 
     @abstractmethod
-    def getPowerFlowEquations(self) -> Any:
-        """Static algebraic model used by the power flow."""
+    def getPowerFlowEquations(self, V: Any, theta: Any, P: Any, Q: Any) -> Any:
+        """Static algebraic model used by the power flow: two expressions that are zero in
+        steady state. ``V``, ``theta`` are the bus voltage and angle, ``P``, ``Q`` the power
+        injected into the bus; all four are symbols, on the device base."""
 
     @abstractmethod
-    def initFromPowerFlow(self, P: float, Q: float, V: float, theta: float) -> Any:
-        """Return an initial state estimate for a power-flow solution."""
+    def initFromPowerFlow(self, V: float, theta: float, P: float, Q: float) -> Any:
+        """Return an initial state estimate, in state order, for a power-flow solution."""
 
     #: Local indices of the frame-angle states ``theta`` (no steady-state row).
     thetaIndices: tuple[int, ...] = ()

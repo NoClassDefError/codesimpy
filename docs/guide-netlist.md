@@ -15,7 +15,7 @@ The converter injects its current at the PCC, which is joined to the infinite bu
 
 <video src="figures/tutorial-netlist.mp4" poster="figures/tutorial-netlist-poster.png" controls playsinline width="100%"></video>
 
-Video: write the netlist, steps 1 to 4 (1 min 26 s). English narration with Chinese subtitles.
+Video: write the netlist, steps 1 to 4 (1 min 26 s). English narration with Chinese and English subtitles.
 
 (guide-n-file)=
 ## Step 1 — File and title
@@ -81,7 +81,7 @@ Lgrid pcc inf {1/(SCR*sqrt(1+rho^2))} R={rho/(SCR*sqrt(1+rho^2))}
 
 <video src="figures/tutorial-events.mp4" poster="figures/tutorial-events-poster.png" controls playsinline width="100%"></video>
 
-Video: events and simulation settings, steps 5 to 7 (50 s). English narration with Chinese subtitles.
+Video: events and simulation settings, steps 5 to 7 (50 s). English narration with Chinese and English subtitles.
 
 Any reference can be a piecewise-linear waveform `PWL(t1 v1 t2 v2 ...)`, times in seconds. The infinite-bus magnitude `Aref` ramps down to `faultVoltage` between `faultStart_s` and `faultComplete_s` and back up between `recoveryStart_s` and `recoveryComplete_s`. The PWL times become solver breakpoints automatically.
 

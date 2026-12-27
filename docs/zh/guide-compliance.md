@@ -7,7 +7,7 @@ CodeSim 可以对设备模型进行并网标准规定的型式试验。在网表
 
 <video src="../figures/tutorial-compliance.mp4" poster="../figures/tutorial-compliance-poster.png" controls playsinline width="100%"></video>
 
-视频：测试换流器，查明未通过的原因，修改后重新测试（1 分 8 秒）。英文讲解，中文字幕。
+视频：测试换流器，查明未通过的原因，修改后重新测试（1 分 8 秒）。英文讲解，中英双语字幕。
 
 :::{list-table}
 :header-rows: 1

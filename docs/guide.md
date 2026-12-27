@@ -6,7 +6,7 @@ How a device model (`Device`) and a study (a SPICE netlist, `.cir`) are written,
 
 <video src="figures/tutorial-concepts.mp4" poster="figures/tutorial-concepts-poster.png" controls playsinline width="100%"></video>
 
-Video: overview and basic concepts (2 min 43 s). English narration with Chinese subtitles.
+Video: overview and basic concepts (2 min 43 s). English narration with Chinese and English subtitles.
 
 ## Pages of this guide
 

@@ -20,7 +20,7 @@ AI时代，大模型已经能够阅读、编写和运行工程代码，但传统
 
 ## 视频教程
 
-从编写设备模型和系统，到运行仿真，再到按并网标准测试设备，逐步讲解完整过程（13 分钟，英文讲解，中文字幕）。[建模指南](docs/zh/guide.md)的各页附有对应的分段视频。
+从编写设备模型和系统，到运行仿真，再到按并网标准测试设备，逐步讲解完整过程（14 分钟，英文讲解，中英双语字幕）。[建模指南](docs/zh/guide.md)的各页附有对应的分段视频。
 
 <video src="docs/figures/codesim-tutorial.mp4" poster="docs/figures/codesim-tutorial-poster.png" controls playsinline width="100%"></video>
 

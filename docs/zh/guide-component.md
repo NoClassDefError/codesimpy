@@ -7,7 +7,7 @@ label: guide-component
 
 <video src="../figures/tutorial-component.mp4" poster="../figures/tutorial-component-poster.png" controls playsinline width="100%"></video>
 
-视频：设计换流器、编写设备类并完成初始化（3 分 55 秒）。英文讲解，中文字幕。
+视频：设计换流器、编写设备类并完成初始化（4 分 41 秒）。英文讲解，中英双语字幕。
 
 (guide-c-plan)=
 ## 步骤 1：规划模型
@@ -290,16 +290,69 @@ rmsDynamicIndices = (6,)  # delta
 (guide-c-powerflow)=
 ## 步骤 5：潮流方程
 
-初始化首先求解潮流，未知量为母线电压 $V$ 、母线角度和注入功率 $P, Q$ 。设备必须恰好返回两个等于零的方程。稳态时，在与母线电压对齐的坐标系中 $\bm i_L=[P,-Q]/V$ ，因此：
+初始化首先求解潮流。接有一个设备的母线有四个未知量：电压 $V$ 、角度 $\theta$ 以及注入功率 $P$ 和 $Q$ 。网络为每条母线提供两个实数方程，因此**每个设备必须恰好再提供两个方程**：
 
 $$
 \begin{aligned}
-\bm v_t &= \begin{bmatrix}V\\0\end{bmatrix}\\
-\bm v_s &= \bm v_t+(R_v\bm I+\omega L_v\bm J)\,\bm i_L\\
-0 &= P_{ref}-\bm v_t\cdot\bm i_L\\
-0 &= |\bm v_s|^2-V_{ref}^2
+\text{网络，母线 } k:&\quad \sum_{k\text{ 上的设备}}(P+jQ)=\bar V_k\,\Big(\sum_m Y_{km}\bar V_m\Big)^{*}\\
+\text{设备}:&\quad F_1(V,\theta,P,Q)=0,\qquad F_2(V,\theta,P,Q)=0
 \end{aligned}
 $$
+
+其中 $\bar V=Ve^{j\theta}$ 。
+
+具体是哪两个方程，取决于设备在稳态下保持哪些量不变：
+
+:::{list-table}
+:header-rows: 1
+
+* - 设备
+  - $F_1=0$
+  - $F_2=0$
+  - 保持不变的量
+* - `Infbus`
+  - $V-A_{ref}$
+  - $\theta-\theta_0-\varphi_{ref}$
+  - 电压幅值和角度
+* - `GFL_C_F_L`
+  - $P-V\,i_{d,ref}$
+  - $Q+V\,i_{q,ref}$
+  - $d$ 轴和 $q$ 轴电流
+* - `GFM_A_C_L`
+  - $P_{ref}-P$
+  - $|\bm v_s|^2-V_{ref}^2$
+  - 功率和内电压幅值
+:::
+
+对于 `GFM_A_C_L`，这两个方程就是令导数为零后的完整模型。取与母线电压对齐的 $dq$ 坐标系，由功率 $P+jQ=\bar v_t\,\bar i_L^{*}$ 得到电流：
+
+$$
+\bm v_t=\begin{bmatrix}V\\0\end{bmatrix},\qquad
+\bm i_L=\frac1V\begin{bmatrix}P\\-Q\end{bmatrix}
+$$
+
+稳态时电流误差为零，限流器不起作用时 $\bm i_u=\bm i_L$ 。下垂控制和虚拟导纳变为：
+
+$$
+\begin{aligned}
+0=\dot\delta&=K_p(P_{ref}-\bm v_t\cdot\bm i_L)\\
+&\Rightarrow\; \bm v_t\cdot\bm i_L=P=P_{ref}\\[2mm]
+\bm 0=L_v\dot{\bm i}_u&=\bm v_s-\bm v_t-(R_v\bm I+\omega L_v\bm J)\,\bm i_u\\
+&\Rightarrow\; \bm v_s=\bm v_t+(R_v\bm I+\omega L_v\bm J)\,\bm i_L\\
+&\phantom{\Rightarrow\; \bm v_s}=\begin{bmatrix}V+\dfrac{R_vP+\omega L_vQ}{V}\\[2mm]\dfrac{\omega L_vP-R_vQ}{V}\end{bmatrix}
+\end{aligned}
+$$
+
+根据定义， $\bm v_s=V_{ref}[\cos\delta,\sin\delta]^\top$ 。此时角度 $\delta$ 尚未求出，因此只使用幅值，设备返回：
+
+$$
+\begin{aligned}
+F_1 &= P_{ref}-P = 0\\
+F_2 &= v_{sd}^2+v_{sq}^2-V_{ref}^2 = 0
+\end{aligned}
+$$
+
+两个方程都不含 $\theta$ ：该设备不确定母线角度，母线角度由网络和无穷大母线决定。
 
 ```{code} python
 :caption: getPowerFlowEquations
@@ -319,21 +372,55 @@ def getPowerFlowEquations(self, V, theta, P, Q):
     ]
 ```
 
-参考值以符号形式出现（`self.uref`，在初始化时刻代入数值），参数以数值形式出现（`self.p[name]["num"]`）。
+该方法返回的是方程，而不是数值：CodeSim 以符号形式传入 $V,\theta,P,Q$ ，并将返回的方程与网络联立求解。 $V, P, Q$ 采用设备基值， $P, Q$ 以注入母线为正。参考值以符号形式出现（`self.uref`，在初始化时刻代入数值），参数以数值形式出现（`self.p[name]["num"]`）。
+
+在[网表指南](guide-netlist.md)的示例中，PCC 处的解为 $V=1.050$ 、 $\theta=27.5°$ 、 $P=1$ 、 $Q=0.245$ 。
 
 (guide-c-init)=
 ## 步骤 6：初始状态
 
-根据潮流结果，按状态顺序为每个状态返回一个值。初值只需落在正确的解分支上，精确稳态随后由 $f=0$ 求得。
+此时 $V,\theta,P,Q$ 已是已知数值。按状态顺序为每个状态返回一个值，每个值都由一个稳态条件得到：
+
+:::{list-table}
+:header-rows: 1
+
+* - 状态
+  - 条件
+  - 取值
+  - 示例
+* - $\bm i_L$
+  - $P+jQ=\bar v_t\,\bar i_L^{*}$
+  - $[P,-Q]^\top/V$
+  - $0.952,\,-0.233$
+* - $\bm i_u$
+  - $\dot{\bm x}_{cc}=\bm i_{ref}-\bm i_L=0$ ，限流器不起作用
+  - $\bm i_L$
+  - $0.952,\,-0.233$
+* - $\bm x_{cc}$
+  - $L_f\dot{\bm i}_L=K_{ic}\bm x_{cc}-(1-K)\,\bm v_t=0$
+  - $(1-K)\,\bm v_t/K_{ic}$
+  - $0.105,\,0$
+* - $\delta$
+  - $\dot{\bm i}_u=0$ ，由此得到步骤 5 中的 $\bm v_s$
+  - $\operatorname{atan2}(v_{sq},v_{sd})$
+  - $-0.0019$ rad
+* - $\theta$
+  - 坐标系与母线电压对齐
+  - $\theta_{bus}$
+  - $0.480$ rad
+:::
 
 $$
-\begin{aligned}
-\bm i_u &= \bm i_L=\frac{[P,-Q]^\top}{V}, & \bm x_{cc} &= \frac{(1-K)\,\bm v_t}{K_{ic}}\\
-\delta &= \angle\bm v_s, & \theta &= \theta_{bus}
-\end{aligned}
+\bm x_0=\Big[\;\underbrace{\tfrac{P}{V},\,-\tfrac{Q}{V}}_{\bm i_u},\;\underbrace{\tfrac{P}{V},\,-\tfrac{Q}{V}}_{\bm i_L},\;\underbrace{\tfrac{(1-K)V}{K_{ic}},\,0}_{\bm x_{cc}},\;\delta,\;\theta\;\Big]^\top
 $$
 
-（ $\bm x_{cc}$ 提供桥臂未前馈的部分 $(1-K)\,\bm v_t$ 。）
+两个方法使用同一个 $\bm v_s$ ：步骤 5 用其幅值求母线的各个量，步骤 6 用其角度求 $\delta$ 。
+
+随后 CodeSim 以此为初值求解 $f=0$ ，其中 $\theta$ 保持不变。初值只需落在正确的解分支上。对该设备而言，初值已经是精确解：在示例中，求解之前的最大残差为 $4\cdot10^{-14}$ 。
+
+:::{note}
+步骤 5 和步骤 6 假设稳态时电流限幅器不起作用。示例满足这一条件（ $|\bm i_u|=0.98<I_{max}=1.5$ ）。如果设定值所需的电流超过 $I_{max}$ ，这些公式就不能描述该工作点。
+:::
 
 ```{code} python
 :caption: initFromPowerFlow

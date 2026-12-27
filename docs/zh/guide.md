@@ -6,7 +6,7 @@ title: 建模指南
 
 <video src="../figures/tutorial-concepts.mp4" poster="../figures/tutorial-concepts-poster.png" controls playsinline width="100%"></video>
 
-视频：概览与基本概念（2 分 43 秒）。英文讲解，中文字幕。
+视频：概览与基本概念（2 分 43 秒）。英文讲解，中英双语字幕。
 
 ## 本指南的页面
 

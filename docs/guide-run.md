@@ -14,7 +14,7 @@ To install CodeSim, with or without the VS Code extension, see [Getting started]
 
 <video src="figures/tutorial-run.mp4" poster="figures/tutorial-run-poster.png" controls playsinline width="100%"></video>
 
-Video: run the study and read the result (1 min 24 s). English narration with Chinese subtitles.
+Video: run the study and read the result (1 min 24 s). English narration with Chinese and English subtitles.
 
 (guide-run-python)=
 ## From Python

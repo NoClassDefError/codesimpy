@@ -14,7 +14,7 @@ CodeSim 的安装方法（使用或不使用 VS Code 扩展）见[快速开始](
 
 <video src="../figures/tutorial-run.mp4" poster="../figures/tutorial-run-poster.png" controls playsinline width="100%"></video>
 
-视频：运行算例并查看结果（1 分 24 秒）。英文讲解，中文字幕。
+视频：运行算例并查看结果（1 分 24 秒）。英文讲解，中英双语字幕。
 
 (guide-run-python)=
 ## 在 Python 中运行

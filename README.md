@@ -20,7 +20,7 @@ In CodeSim, the whole model is text. A device is a short Python class that state
 
 ## Video tutorial
 
-Build a device model and a system step by step, run the simulation and check the device against a grid code (13 minutes, English narration with Chinese subtitles). The [model-building guide](docs/guide.md) has the same video in parts, next to the text of each step.
+Build a device model and a system step by step, run the simulation and check the device against a grid code (14 minutes, English narration with Chinese and English subtitles). The [model-building guide](docs/guide.md) has the same video in parts, next to the text of each step.
 
 <video src="docs/figures/codesim-tutorial.mp4" poster="docs/figures/codesim-tutorial-poster.png" controls playsinline width="100%"></video>
 
